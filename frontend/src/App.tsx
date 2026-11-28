@@ -8,6 +8,7 @@ import { ShiftPage } from './features/shift/ShiftPage';
 import { PosPage } from './features/pos/PosPage';
 import { CatalogPage } from './features/catalog/CatalogPage';
 import { InventoryPage } from './features/inventory/InventoryPage';
+import { MemberPage } from './features/member/MemberPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -63,7 +64,7 @@ export default function App() {
             <Route path="shift" element={<ShiftPage />} />
             <Route path="catalog" element={<CatalogPage />} />
             <Route path="inventory" element={<InventoryPage />} />
-            <Route path="members" element={<PlaceholderPage title="Data Member" />} />
+            <Route path="members" element={<MemberPage />} />
             <Route path="reports" element={<PlaceholderPage title="Laporan Penjualan" />} />
           </Route>
 
