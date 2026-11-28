@@ -1,26 +1,64 @@
 # Neraca
 
-This project is currently under active development.
+Neraca is a modern Web POS (Point of Sale) and retail management system built with a **modular monolith architecture** using Laravel, PostgreSQL, and React.
+
+Designed for multi-tenant and multi-outlet businesses (such as retail stores, cafes, canteens, and cooperatives), Neraca allows each outlet to activate only the modules it needs via dynamic module configurations.
+
+---
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Tech Stack](#tech-stack)
+- [Repository Structure](#repository-structure)
+- [Getting Started](#getting-started)
+  - [Prerequisites](#prerequisites)
+  - [Backend Setup (Docker)](#backend-setup-docker)
+  - [Frontend Setup (Vite)](#frontend-setup-vite)
+- [Module Status & Features](#module-status--features)
+- [Frontend Pages](#frontend-pages)
+- [API Endpoints](#api-endpoints)
+- [Database Schema](#database-schema)
+  - [Core](#core)
+  - [Catalog](#catalog)
+  - [Sales](#sales)
+  - [Cash & Shifts](#cash--shifts)
+  - [Inventory & Stock Ledger](#inventory--stock-ledger)
+  - [Member](#member)
+- [Entity Relationship Diagram (ERD)](#entity-relationship-diagram-erd)
+- [License](#license)
 
 ---
 
 ## Overview
 
-Neraca is a modular monolith application built with Laravel and PostgreSQL. The codebase is organized into self-contained modules under `app/Modules/`, each of which can be enabled or disabled independently per outlet.
+Neraca follows core enterprise retail design principles:
+- **Append-only Ledgers:** Stock levels, cash drawers, and transactions use audit-friendly movement records without raw destructive mutations.
+- **Strict Monetary Precision:** All monetary values are represented as `BIGINT` in Indonesian Rupiah (no floating-point rounding errors).
+- **Fractional Quantities:** Unit quantities use `DECIMAL(14,3)` to natively support fractional, weighted, and bulk goods.
+- **Snapshot Immutability:** Sales line items snapshot product names, SKUs, unit prices, and unit costs at transaction time to preserve historical reporting accuracy.
+- **Idempotency & Offline Sync:** Sales transactions and cashier shifts support client-generated UUIDs for safe retries and future offline operation.
+- **Multi-Tenant & Multi-Outlet:** Strict tenant scoping enforced by model traits, with outlet-level isolation across inventory and transactions.
 
 ```
-backend/
-└── app/
-    └── Modules/
-        ├── Core/
-        ├── Catalog/
-        ├── Inventory/
-        ├── Sales/
-        ├── Cash/
-        ├── Member/
-        ├── Cafe/
-        ├── Canteen/
-        └── Koperasi/
+Neraca
+├── backend/ (Laravel 13 - Modular Monolith)
+│   └── app/Modules/
+│       ├── Core/        # Tenants, Outlets, Users, RBAC, Settings
+│       ├── Catalog/     # Categories, Units, Products, Variants, Barcodes, Prices
+│       ├── Sales/       # Transactions, Line Items, Hold Bills, Void, Returns
+│       ├── Cash/        # Cash Registers, Shifts, Cash In/Out Movements
+│       ├── Inventory/   # Suppliers, Goods Receipts (GRN), Stock Levels, Opnames
+│       ├── Member/      # Departments, Member Types, Member Profiles, Wallets
+│       ├── Reporting/   # Sales Summaries, Gross Profit, Breakdown Reports
+│       ├── Cafe/        # (Planned) Tables, Kitchen Display, Modifiers
+│       ├── Canteen/     # (Planned) Canteen-specific ordering & billing
+│       └── Koperasi/    # (Planned) Savings, Loans & Member Payroll deductions
+└── frontend/ (React 19 + TypeScript + Vite)
+    └── src/
+        ├── features/    # Auth, Dashboard, POS, Shift, Catalog, Inventory
+        ├── components/  # Layout, Brand, Shared UI
+        └── stores/      # Zustand state stores (Auth, Cart)
 ```
 
 ---
@@ -29,93 +67,37 @@ backend/
 
 ### Backend
 
-| Component   | Choice         |
-|-------------|----------------|
-| Language    | PHP 8.4        |
-| Framework   | Laravel 13     |
-| Database    | PostgreSQL 16  |
-| Cache/Queue | Redis          |
-| Web Server  | Nginx (Alpine) |
+| Component | Technology | Version |
+|---|---|---|
+| Language | PHP | 8.4 / 8.3 |
+| Framework | Laravel | 13.x |
+| Database | PostgreSQL | 16 (Alpine) |
+| Cache & Queue | Redis | Alpine |
+| Web Server | Nginx | Alpine |
+| API Authentication | Laravel Sanctum | 4.x |
+| Role & Permission | Spatie Laravel Permission | 8.x |
+| Audit Trail | Spatie Laravel Activitylog | 5.x |
+
+### Frontend
+
+| Component | Technology |
+|---|---|
+| Framework & Language | React 19 + TypeScript |
+| Build Tool | Vite |
+| Styling | Tailwind CSS v4 + Poppins Typography |
+| Icons | Lucide React |
+| State Management | Zustand |
+| Server State & Caching | TanStack React Query v5 |
+| Routing | React Router DOM v7 |
+| Form Validation | React Hook Form + Zod |
+| HTTP Client | Axios (with auto token injection) |
 
 ### Infrastructure
 
-| Component        | Choice                     |
-|------------------|----------------------------|
-| Containerization | Docker Compose             |
-| Environments     | Local, Staging, Production |
-
----
-
-## Getting Started
-
-### Requirements
-
-- Docker and Docker Compose
-- Git
-
-### Setup
-
-1. Clone the repository
-
-   ```bash
-   git clone <repo-url>
-   cd Neraca
-   ```
-
-2. Copy the environment files
-
-   ```bash
-   cp .env.example .env
-   cp backend/.env.example backend/.env
-   ```
-
-3. Start the containers
-
-   ```bash
-   docker compose up -d
-   ```
-
-4. Generate the application key
-
-   ```bash
-   docker compose exec app php artisan key:generate
-   ```
-
-5. Run migrations
-
-   ```bash
-   docker compose exec app php artisan migrate
-   ```
-
-The application will be available at `http://localhost:8000`.
-
-### Verify Containers are Running
-
-```bash
-docker compose ps
-```
-
-All four containers should have a status of `Up`: `neraca_app`, `neraca_webserver`, `neraca_db`, and `neraca_redis`.
-
-### Stop the Containers
-
-```bash
-docker compose down
-```
-
-To stop and remove all data volumes as well (this will delete the database):
-
-```bash
-docker compose down -v
-```
-
-### Ports
-
-| Service     | Port   |
-|-------------|--------|
-| Web (Nginx) | `8000` |
-| PostgreSQL  | `5433` |
-| Redis       | `6379` |
+| Component | Choice |
+|---|---|
+| Containerization | Docker & Docker Compose |
+| Environments | Local, Staging, Production |
 
 ---
 
@@ -123,199 +105,303 @@ docker compose down -v
 
 ```
 Neraca/
-├── backend/            # Laravel application
-├── docker/             # Docker configuration (Nginx, etc.)
-├── docker-compose.yml
+├── backend/                       # Laravel backend application
+│   ├── app/
+│   │   ├── Models/
+│   │   └── Modules/               # Self-contained domain modules
+│   ├── config/                    # Configuration (CORS, Sanctum, Permission, etc.)
+│   ├── database/
+│   │   ├── migrations/            # Database schema migrations
+│   │   └── seeders/               # Demo & master seeders (CoreSeeder, CatalogSeeder)
+│   └── routes/
+│       └── api.php                # API route definitions
+├── frontend/                      # React SPA application
+│   ├── src/
+│   │   ├── components/            # MainLayout, NeracaLogo, etc.
+│   │   ├── features/              # Modular UI pages & feature components
+│   │   │   ├── auth/              # LoginPage
+│   │   │   ├── catalog/           # CatalogPage (Product Master)
+│   │   │   ├── dashboard/         # OverviewPage (Dashboard KPI)
+│   │   │   ├── inventory/         # InventoryPage (Stock, GRN, Opname, Supplier)
+│   │   │   ├── pos/               # PosPage, ReceiptModal
+│   │   │   └── shift/             # ShiftPage
+│   │   ├── lib/                   # Axios API instance
+│   │   └── stores/                # Zustand stores (authStore, cartStore)
+│   ├── package.json
+│   └── vite.config.ts
+├── docker/                        # Nginx server configs
+├── docker-compose.yml             # Local service orchestration
 ├── Dockerfile
 ├── .env.example
 ├── .gitignore
 └── README.md
 ```
-## Packages
-
-| Package | Purpose |
-|---------|---------|
-| `laravel/sanctum` | API token authentication |
-| `spatie/laravel-permission` | Role & permission management |
-| `spatie/laravel-activitylog` | Audit log / activity history |
 
 ---
 
-## Modules
+## Getting Started
 
-| Module | Status | Description |
-|--------|--------|-------------|
-| **Core** | ✅ Active | Tenant, outlet, user, payment methods, taxes, settings, devices |
-| **Catalog** | ✅ Active | Products, variants, units, barcodes, price lists, prices, promotions |
-| **Sales** | ✅ Active | Transaction processing, sale items, discounts, payments, receipt counters |
-| **Cash** | ✅ Active | Cash register management, shift open/close, cash movements |
-| **Inventory** | ✅ Active | Supplier management, goods receipts (GRN), stock ledger, stock opnames |
-| **Member** | 🔲 Planned | Member management (not yet implemented) |
-| **Cafe** | 🔲 Planned | Table & kitchen order management (not yet implemented) |
-| **Canteen** | 🔲 Planned | Canteen-specific features (not yet implemented) |
-| **Koperasi** | 🔲 Planned | Cooperative features (not yet implemented) |
+### Prerequisites
 
-### Module Details
+- Docker & Docker Compose
+- Node.js (v20+ recommended) & npm
+- Git
 
-#### Core
-Models: `Tenant`, `Outlet`, `OutletModule`, `PaymentMethod`, `Tax`
-Traits: `BelongsToTenant` — applied to all tenant-scoped models for automatic query scoping.
+### Backend Setup (Docker)
 
-#### Catalog
-Models: `Category`, `Product`, `ProductVariant`, `Unit`, `VariantUnit`, `VariantBarcode`, `PriceList`, `Price`, `Promotion`
-Seeders: `CatalogSeeder`
+1. **Clone the repository:**
+   ```bash
+   git clone <repo-url>
+   cd Neraca
+   ```
 
-#### Sales
-Models: `Sale`, `SaleItem`, `SaleDiscount`, `SalePayment`, `ReceiptCounter`
-Services: `CreateSaleService` — processes a sale transaction within a single atomic DB transaction.
-Controllers: `SaleController`
+2. **Copy environment configuration:**
+   ```bash
+   cp .env.example .env
+   cp backend/.env.example backend/.env
+   ```
+   *(Ensure DB credentials in `backend/.env` match the PostgreSQL settings in root `.env` / `docker-compose.yml`)*
 
-#### Cash
-Models: `Register`, `Shift`, `CashMovement`
-Services:
-- `OpenShiftService` — opens a new shift, validates that no active shift is already open on the same register.
-- `CloseShiftService` — closes a shift and calculates the difference between physical cash count and the system-expected amount.
-- `RecordCashMovementService` — records cash-in / cash-out movements during an active shift.
+3. **Start backend services:**
+   ```bash
+   docker compose up -d
+   ```
 
-Controllers: `CashController`
+4. **Generate app key & run migrations:**
+   ```bash
+   docker compose exec app php artisan key:generate
+   docker compose exec app php artisan migrate
+   ```
 
-#### Inventory
-Models: `Supplier`, `GoodsReceipt`, `GoodsReceiptItem`, `GoodsReceiptCounter`, `StockLevel`, `StockMovement`
-Services:
-- `CreateGoodsReceiptService` — processes a Goods Receipt (GRN), updates the Moving Average Cost, and writes stock ledger entries atomically.
-- `RecordStockMovementService` — records each stock movement to `stock_movements` and updates the `stock_levels` balance.
+5. **(Optional) Seed demo master data:**
+   ```bash
+   docker compose exec app php artisan db:seed
+   ```
+   *Creates demo tenant, outlet, admin (`admin@neraca.test` / `111111`), cashier (`kasir@neraca.test` / `123456`), and sample products.*
 
-Controllers: `GoodsReceiptController`, `SupplierController`
+The backend API will be available at `http://localhost:8000`.
+
+### Frontend Setup (Vite)
+
+1. **Navigate to the frontend directory & install dependencies:**
+   ```bash
+   cd frontend
+   npm install
+   ```
+
+2. **Run the development server:**
+   ```bash
+   npm run dev
+   ```
+
+3. Open your browser at `http://localhost:5173`.
+
+---
+
+## Module Status & Features
+
+| Module | Status | Highlights |
+|---|---|---|
+| **Core** | ✅ Active | Multi-tenancy, multi-outlet, user credentials & cash drawer PINs, Spatie RBAC, Sanctum auth, payment methods, taxes, tenant settings. |
+| **Catalog** | ✅ Active | Products, multi-variant SKUs, barcodes, base & secondary unit conversions, price lists, promotions, full CRUD API & active POS catalog endpoint. |
+| **Sales** | ✅ Active | High-concurrency atomic receipt numbering, cart checkout, multi-tender split payments, Hold Bill (hold, edit, cancel, pay), void sale, and sale returns with restocking. |
+| **Cash** | ✅ Active | Cash register assignment, shift open/close with expected vs counted cash variance calculation, shift cash-in / cash-out movement ledger. |
+| **Inventory** | ✅ Active | Supplier registry, Goods Receipts (GRN) with Moving Average Cost (HPP) recalculation, stock levels with reorder point warnings, stock movements ledger, and stock opnames (variance tracking). |
+| **Member** | ✅ Active | Departments, Member Types with custom discount rates and credit limits, Member profiles with card codes, member balance wallet cache, auto discount calculation on checkout. |
+| **Reporting** | ✅ Active | Sales summary (turnover, discounts, taxes, returns, COGS, gross profit), product-level sales breakdown, payment method distribution, and cashier performance reports. |
+| **Cafe** | 🔲 Planned | Table layouts, kitchen order routing, add-on modifier groups. |
+| **Canteen** | 🔲 Planned | Stall multi-vendor settlement, prepaid canteen balances. |
+| **Koperasi** | 🔲 Planned | Savings and loan management, automated payroll deductions. |
+
+---
+
+## Frontend Pages
+
+The frontend application provides an intuitive interface tailored for touchscreens and desktop screens:
+
+1. **Authentication (`/login`)**
+   - Secure login with email and password.
+   - Saves Bearer token and user profile (including permissions & roles) to local storage.
+
+2. **Dashboard Overview (`/overview`)**
+   - Executive dashboard presenting revenue KPIs, transaction volume, gross profits, and quick shortcut actions.
+
+3. **Cashier / POS (`/pos`)**
+   - Automatic check for active cashier shifts (prompts shift opening if closed).
+   - Fast catalog search and category filtering with instant cart addition.
+   - Real-time cart calculations (subtotal, member discounts, taxes, rounding, grand total).
+   - Member search / card lookup for automatic tier discounts.
+   - Split and multi-payment support (Cash, EDC, QRIS, Member balance).
+   - **Hold Bills:** Park pending orders with custom notes, retrieve and resume, edit, or cancel hold bills.
+   - **Receipt Modal:** Thermal printer receipt layout with automatic paper cut formatting and browser print trigger.
+
+4. **Shift & Cash Drawer (`/shift`)**
+   - Open shifts with initial drawer float (modal kas).
+   - Record ad-hoc cash-in (e.g. additional float) and cash-out (e.g. petty expense).
+   - Close shift with physical cash count and real-time variance calculation.
+
+5. **Product Master (`/catalog`)**
+   - Manage categories, measurement units, and product records.
+   - Configure products with multiple variant SKUs, barcodes, base units, selling prices, and cost prices.
+   - Safe deletion protection preventing removal of units or categories referenced by existing products.
+
+6. **Warehouse Stock (`/inventory`)**
+   - **Stock & Reorder Point:** Live balance across variants with reorder point badges and low-stock indicators.
+   - **Goods Receipt (GRN):** Record incoming purchase shipments from suppliers, update costs, and receive stock.
+   - **Stock Take (Opname):** Physical stock count verification against system balance with discrepancy tracking and notes.
+   - **Suppliers:** Manage vendor list and contact information.
 
 ---
 
 ## API Endpoints
 
-Base URL: `/api/v1` — all endpoints require authentication (`auth:sanctum`).
+All endpoints are prefixed with `/api/v1`. Protected endpoints require `Authorization: Bearer <token>`.
 
+### Authentication
 | Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/sales` | Create a new sale transaction |
-| `POST` | `/shifts/open` | Open a cashier shift |
-| `POST` | `/shifts/{id}/movements` | Record a cash movement during a shift |
-| `POST` | `/shifts/{id}/close` | Close a cashier shift |
-| `GET` | `/suppliers` | List all suppliers |
+|---|---|---|
+| `POST` | `/auth/login` | Login with email & password; returns user, token, roles, and permissions |
+| `POST` | `/auth/logout` | Revoke current access token |
+
+### Sales & Point of Sale
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/sales` | Process and store a completed sale transaction |
+| `POST` | `/sales/{id}/void` | Void an existing sale transaction |
+| `POST` | `/sales/{id}/returns` | Process a partial or full sale return with restock option |
+| `GET` | `/sales/hold` | List all parked/held bills for the outlet |
+| `PUT` | `/sales/{id}/hold` | Update an existing parked bill |
+| `POST` | `/sales/{id}/cancel-hold` | Cancel and delete a parked bill |
+| `POST` | `/sales/{id}/pay` | Complete payment on a held bill |
+| `GET` | `/pos/catalog` | Fetch active products, variants, units, and categories for POS |
+| `GET` | `/payment-methods` | List active payment methods |
+
+### Cash & Shifts
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/shifts/current` | Retrieve the active shift for current cashier/outlet |
+| `POST` | `/shifts/open` | Open a new cashier shift with opening cash float |
+| `POST` | `/shifts/{id}/movements` | Record a cash-in or cash-out drawer movement |
+| `POST` | `/shifts/{id}/close` | Close shift, input physical count, and compute variance |
+
+### Inventory & Stock
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/suppliers` | List all registered suppliers |
 | `POST` | `/suppliers` | Create a new supplier |
-| `GET` | `/inventory/goods-receipts` | List goods receipts |
-| `POST` | `/inventory/goods-receipts` | Create a new Goods Receipt (GRN) |
+| `GET` | `/inventory/stocks` | List current variant stock levels and reorder points |
+| `PUT` | `/inventory/stocks/reorder-point` | Update the reorder threshold for a product variant |
+| `GET` | `/inventory/goods-receipts` | List goods receipts (GRN) history |
+| `POST` | `/inventory/goods-receipts` | Create a Goods Receipt Note, update moving average cost, and log ledger |
+| `GET` | `/inventory/stock-opnames` | List stock opname records |
+| `POST` | `/inventory/stock-opnames` | Record physical stock audit and adjust stock balance |
+
+### Product Master (Catalog CRUD)
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/catalog/categories` | List product categories |
+| `POST` | `/catalog/categories` | Create a product category |
+| `PUT` | `/catalog/categories/{id}` | Update a product category |
+| `DELETE` | `/catalog/categories/{id}` | Delete a category (safely guarded against active products) |
+| `GET` | `/catalog/units` | List units of measure |
+| `POST` | `/catalog/units` | Create a unit of measure |
+| `DELETE` | `/catalog/units/{id}` | Delete a unit (guarded against active variants) |
+| `GET` | `/catalog/products` | List all products with variants, units, and barcodes |
+| `POST` | `/catalog/products` | Create a product with nested variants and barcodes |
+| `PUT` | `/catalog/products/{id}` | Update product and synchronize nested variants |
+| `DELETE` | `/catalog/products/{id}` | Soft-delete a product and its variants |
+
+### Members
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/member/departments` | List member corporate departments |
+| `POST` | `/member/departments` | Create a new department |
+| `GET` | `/member/types` | List member types (discounts, credit limits) |
+| `POST` | `/member/types` | Create a member type |
+| `GET` | `/members/lookup` | Quick member lookup by card code, phone, or member number |
+| `GET` | `/members` | List member directory |
+| `POST` | `/members` | Register a new member |
+
+### Reporting
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/reports/sales/summary` | Overall sales summary (turnover, discounts, taxes, returns, COGS, gross profit) |
+| `GET` | `/reports/sales/by-product` | Sales report aggregated by product / variant |
+| `GET` | `/reports/sales/by-payment-method` | Revenue breakdown across payment methods |
+| `GET` | `/reports/sales/by-cashier` | Sales performance breakdown per cashier |
 
 ---
 
 ## Database Schema
 
-> All monetary columns use `BIGINT` type in **Rupiah** (no decimal). Quantities use `DECIMAL(14,3)` to support bulk/weight-based goods.
-
----
+> **Convention:** All monetary amounts are stored as integer `BIGINT` (Rupiah). Quantities are stored as `DECIMAL(14,3)`.
 
 ### Core
 
 #### `tenants`
 | Column | Type | Description |
-|--------|------|-------------|
-| `id` | bigint PK | |
-| `name` | string | Tenant name |
-| `code` | string UNIQUE | Unique tenant code |
+|---|---|---|
+| `id` | bigint PK | Auto increment |
+| `name` | string | Tenant business name |
+| `code` | string UNIQUE | Unique tenant slug/code |
 | `domain` | string UNIQUE nullable | Custom domain |
-| `is_active` | boolean | |
-| `settings` | jsonb nullable | Free-form configuration |
+| `is_active` | boolean | Active status |
+| `settings` | jsonb nullable | Global tenant configuration |
 
 #### `users`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
 | `tenant_id` | FK → `tenants` nullable | |
-| `name` | string | |
-| `email` | string UNIQUE | |
-| `password` | string | |
-| `pin_hash` | string nullable | Cashier PIN |
+| `name` | string | Full name |
+| `email` | string UNIQUE | Login email |
+| `password` | string | Hashed password |
+| `pin_hash` | string nullable | Hashed 6-digit cashier PIN |
 | `is_active` | boolean | |
 | `last_login_at` | timestampTz nullable | |
 
 #### `outlets`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
 | `tenant_id` | FK → `tenants` | |
 | `code` | string(50) | Unique per tenant |
-| `name` | string | |
-| `address` | text nullable | |
-| `phone` | string(30) nullable | |
-| `npwp` | string(50) nullable | Tax identification number |
-| `timezone` | string(50) | Default `Asia/Jakarta` |
-| `receipt_header` | text nullable | |
-| `receipt_footer` | text nullable | |
+| `name` | string | Branch / outlet name |
+| `address` | text nullable | Physical address |
+| `phone` | string(30) nullable | Contact phone number |
+| `npwp` | string(50) nullable | Tax ID |
+| `timezone` | string(50) | Default: `Asia/Jakarta` |
+| `receipt_header` | text nullable | Header message on receipts |
+| `receipt_footer` | text nullable | Footer message on receipts |
 | `is_active` | boolean | |
 
 #### `user_outlets` *(pivot)*
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `user_id` | FK → `users` | Composite PK |
 | `outlet_id` | FK → `outlets` | Composite PK |
-| `is_default` | boolean | User's default outlet |
-
-#### `outlet_modules`
-| Column | Type | Description |
-|--------|------|-------------|
-| `outlet_id` | FK → `outlets` | Composite PK |
-| `module_key` | string(50) | Composite PK, e.g. `cafe`, `koperasi` |
-| `is_enabled` | boolean | |
-| `config` | jsonb nullable | Module-specific configuration |
-
-#### `settings`
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | bigint PK | |
-| `tenant_id` | FK → `tenants` | |
-| `outlet_id` | FK → `outlets` nullable | null = tenant-level global setting |
-| `key` | string(100) | UNIQUE together with `tenant_id` & `outlet_id` |
-| `value` | jsonb | |
-
-#### `taxes`
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | bigint PK | |
-| `tenant_id` | FK → `tenants` | |
-| `name` | string(100) | |
-| `kind` | string(20) | |
-| `rate_percent` | decimal(5,2) | |
-| `is_inclusive` | boolean | |
-| `is_active` | boolean | |
+| `is_default` | boolean | Default outlet for cashier |
 
 #### `payment_methods`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
 | `tenant_id` | FK → `tenants` | |
-| `code` | string(50) | UNIQUE per tenant |
-| `name` | string(100) | |
-| `type` | string(30) | e.g. `cash`, `edc`, `qris` |
-| `sort_order` | integer | |
+| `code` | string(50) | `cash`, `edc`, `qris`, `member_wallet`, etc. |
+| `name` | string(100) | Display name |
+| `type` | string(30) | `cash`, `edc`, `qris`, `transfer` |
+| `sort_order` | integer | UI sorting order |
 | `is_active` | boolean | |
-| `config` | jsonb nullable | |
 
-#### `devices`
+#### `taxes`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
-| `outlet_id` | FK → `outlets` | |
-| `name` | string(100) | |
-| `last_seen_at` | timestampTz nullable | |
-| `last_sync_at` | timestampTz nullable | |
-
-#### `idempotency_keys`
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | bigint PK | |
-| `key` | string(100) UNIQUE | |
-| `user_id` | FK → `users` nullable | |
-| `endpoint` | string | |
-| `response_code` | smallint | |
-| `response_body` | jsonb nullable | |
+| `tenant_id` | FK → `tenants` | |
+| `name` | string(100) | Tax name (e.g. PPN 11%) |
+| `rate_percent` | decimal(5,2) | Rate percentage |
+| `is_inclusive` | boolean | Whether price includes tax |
+| `is_active` | boolean | |
 
 ---
 
@@ -323,101 +409,57 @@ Base URL: `/api/v1` — all endpoints require authentication (`auth:sanctum`).
 
 #### `categories`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
 | `tenant_id` | FK → `tenants` | |
-| `parent_id` | FK → `categories` nullable | Self-referencing for nested categories |
-| `name` | string | |
+| `parent_id` | FK → `categories` nullable | Nested hierarchy |
+| `name` | string | Category name |
 | `sort_order` | integer | |
 | `is_active` | boolean | |
 
 #### `units`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
 | `tenant_id` | FK → `tenants` | |
-| `code` | string(30) | UNIQUE per tenant |
-| `name` | string(100) | e.g. `pcs`, `box`, `kg` |
+| `code` | string(30) | `pcs`, `box`, `kg`, `cup` |
+| `name` | string(100) | Full unit name |
 
 #### `products`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
 | `tenant_id` | FK → `tenants` | |
 | `category_id` | FK → `categories` nullable | |
-| `name` | string | |
+| `name` | string | Product name |
 | `kind` | string(30) | `goods`, `service`, `menu`, `ingredient` |
 | `image_path` | string nullable | |
-| `track_stock` | boolean | |
+| `track_stock` | boolean | Enable stock inventory tracking |
 | `tax_id` | FK → `taxes` nullable | |
 | `description` | text nullable | |
-| `attributes` | jsonb nullable | Free-form product attributes |
 | `is_active` | boolean | |
 
 #### `product_variants`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
 | `tenant_id` | FK → `tenants` | |
 | `product_id` | FK → `products` | |
 | `sku` | string(100) | UNIQUE per tenant |
-| `name` | string | |
-| `base_unit_id` | FK → `units` | Base unit of measure |
-| `cost_price` | bigint | Cost of goods (Rupiah) |
-| `sell_price` | bigint | Default selling price (Rupiah) |
+| `name` | string | Variant name (e.g. "500ml", "Size L") |
+| `base_unit_id` | FK → `units` | Primary unit of measure |
+| `cost_price` | bigint | Moving average cost (COGS/HPP) |
+| `sell_price` | bigint | Default retail selling price |
 | `is_active` | boolean | |
-
-#### `variant_units`
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | bigint PK | |
-| `variant_id` | FK → `product_variants` | |
-| `unit_id` | FK → `units` | |
-| `factor` | decimal(14,3) | Conversion factor to base unit, e.g. 1 box = 24 pcs |
-| `sell_price` | bigint nullable | Override price for this unit |
 
 #### `variant_barcodes`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
 | `tenant_id` | FK → `tenants` | |
 | `variant_id` | FK → `product_variants` | |
 | `unit_id` | FK → `units` nullable | |
 | `barcode` | string(100) | UNIQUE per tenant |
-
-#### `price_lists`
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | bigint PK | |
-| `tenant_id` | FK → `tenants` | |
-| `name` | string(100) | e.g. Retail, Wholesale, Member |
-| `kind` | string(30) | `retail`, `wholesale`, `member` |
-| `is_active` | boolean | |
-
-#### `prices`
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | bigint PK | |
-| `price_list_id` | FK → `price_lists` | |
-| `variant_id` | FK → `product_variants` | |
-| `unit_id` | FK → `units` | |
-| `min_qty` | decimal(14,3) | Minimum quantity for this price to apply |
-| `price` | bigint | Price (Rupiah) |
-| `starts_at` | timestampTz nullable | |
-| `ends_at` | timestampTz nullable | |
-
-#### `promotions`
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | bigint PK | |
-| `tenant_id` | FK → `tenants` | |
-| `name` | string | |
-| `kind` | string(30) | `percent`, `amount`, `buy_x_get_y` |
-| `rules` | jsonb | Promotion rule definition |
-| `member_type_id` | bigint nullable | FK to `member_types` (not yet created) |
-| `starts_at` | timestampTz nullable | |
-| `ends_at` | timestampTz nullable | |
-| `is_active` | boolean | |
 
 ---
 
@@ -425,290 +467,262 @@ Base URL: `/api/v1` — all endpoints require authentication (`auth:sanctum`).
 
 #### `sales`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
-| `uuid` | uuid UNIQUE | Client-generated UUID for idempotency & offline sync |
+| `uuid` | uuid UNIQUE | Client-generated idempotency UUID |
 | `tenant_id` | FK → `tenants` | |
 | `outlet_id` | FK → `outlets` | |
-| `shift_id` | bigint nullable | FK → `shifts` |
-| `receipt_no` | string(100) | UNIQUE per outlet |
+| `shift_id` | FK → `shifts` nullable | Associated active cashier shift |
+| `receipt_no` | string(100) | UNIQUE per outlet (e.g. `INV-20261128-00001`) |
 | `cashier_id` | FK → `users` | |
-| `member_id` | bigint nullable | FK to `members` (not yet created) |
+| `member_id` | FK → `members` nullable | |
 | `order_type` | string(30) | `dine_in`, `take_away`, `delivery` |
-| `table_id` | bigint nullable | FK to `tables` (Cafe module) |
+| `table_id` | bigint nullable | Optional table reference |
 | `status` | string(30) | `hold`, `completed`, `voided` |
-| `subtotal` | bigint | |
-| `discount_total` | bigint | |
-| `tax_total` | bigint | |
-| `service_total` | bigint | |
-| `rounding` | bigint | |
-| `grand_total` | bigint | |
-| `paid_total` | bigint | |
-| `change_total` | bigint | |
-| `note` | text nullable | |
-| `sold_at` | timestampTz | Transaction timestamp on the cashier device |
-| `voided_at` | timestampTz nullable | |
-| `void_reason` | text nullable | |
-| `voided_by` | bigint nullable | FK → `users` |
-| `approved_by` | bigint nullable | FK → `users` |
+| `subtotal` | bigint | Line items subtotal |
+| `discount_total` | bigint | Total discount applied |
+| `tax_total` | bigint | Total tax applied |
+| `service_total` | bigint | Total service fee |
+| `rounding` | bigint | Cash payment rounding amount |
+| `grand_total` | bigint | Final payable total |
+| `paid_total` | bigint | Amount paid by customer |
+| `change_total` | bigint | Change returned to customer |
+| `note` | text nullable | Transaction notes or Hold Bill reason |
+| `sold_at` | timestampTz | Transaction timestamp |
+| `voided_at` | timestampTz nullable | Timestamp when voided |
+| `void_reason` | text nullable | Reason for void |
+| `voided_by` | FK → `users` nullable | User who authorized the void |
 
 #### `sale_items`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
 | `sale_id` | FK → `sales` | |
 | `variant_id` | FK → `product_variants` | |
 | `unit_id` | FK → `units` | |
-| `name_snapshot` | string | Product name at time of purchase |
-| `sku_snapshot` | string(100) | SKU at time of purchase |
-| `qty` | decimal(14,3) | |
-| `unit_price` | bigint | Unit price at time of transaction |
-| `cost_snapshot` | bigint | Cost of goods at time of transaction (for profit calculation) |
-| `discount_amount` | bigint | |
-| `tax_amount` | bigint | |
-| `line_total` | bigint | `(qty × unit_price) − discount + tax` |
-| `modifiers` | jsonb nullable | Add-on selections, e.g. sugar level, toppings |
-| `note` | text nullable | |
-| `kitchen_status` | string(30) | `pending`, `cooking`, `ready`, `served` |
-
-#### `sale_discounts`
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | bigint PK | |
-| `sale_id` | FK → `sales` | |
-| `sale_item_id` | FK → `sale_items` nullable | null = transaction-level discount |
-| `promotion_id` | bigint nullable | FK → `promotions` |
-| `kind` | string(30) | `percent`, `amount` |
-| `value` | decimal(10,2) | Discount value (e.g. 10 for 10%, or 5000 for fixed amount) |
-| `amount` | bigint | Actual discount deduction in Rupiah |
-| `reason` | string nullable | |
-| `approved_by` | bigint nullable | FK → `users` |
+| `name_snapshot` | string | Product name snapshot at checkout |
+| `sku_snapshot` | string(100) | SKU snapshot at checkout |
+| `qty` | decimal(14,3) | Purchased quantity |
+| `unit_price` | bigint | Unit price snapshot at checkout |
+| `cost_snapshot` | bigint | COGS (HPP) snapshot for accurate profit calculation |
+| `discount_amount` | bigint | Line item discount |
+| `tax_amount` | bigint | Line item tax |
+| `line_total` | bigint | Net item total |
+| `modifiers` | jsonb nullable | Modifiers, notes, or customizations |
 
 #### `sale_payments`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
 | `sale_id` | FK → `sales` | |
 | `payment_method_id` | FK → `payment_methods` | |
-| `amount` | bigint | |
-| `reference` | string(100) nullable | EDC / Transfer / QRIS reference number |
+| `amount` | bigint | Tendered amount |
+| `reference` | string(100) nullable | Card auth code / EDC / QRIS trace number |
 | `status` | string(30) | `paid`, `pending`, `failed`, `void` |
 | `paid_at` | timestampTz | |
-| `gateway_payload` | jsonb nullable | Raw response from payment gateway |
 
-#### `receipt_counters`
+#### `sale_returns` & `sale_return_items`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
-| `outlet_id` | FK → `outlets` | UNIQUE with `counter_date` |
-| `counter_date` | date | |
-| `last_number` | bigint | Last issued receipt number for the day |
+| `sale_id` | FK → `sales` | Original sales transaction |
+| `return_no` | string(50) UNIQUE | Auto-generated return receipt number |
+| `reason` | string(255) | Return justification |
+| `refund_method_id` | FK → `payment_methods` | Refund payment method |
+| `refund_total` | bigint | Total refunded amount |
+| `approved_by` | FK → `users` nullable | Manager approval |
+| `user_id` | FK → `users` | Cashier processing the return |
 
 ---
 
-### Cash
+### Cash & Shifts
 
 #### `registers`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
 | `tenant_id` | FK → `tenants` | |
 | `outlet_id` | FK → `outlets` | |
-| `name` | string(100) | e.g. Cashier 1, Front POS |
+| `name` | string(100) | Register name (e.g. "Cashier 1 - Front POS") |
 | `code` | string(50) | UNIQUE per outlet |
 | `is_active` | boolean | |
 
 #### `shifts`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
-| `uuid` | uuid UNIQUE | |
+| `uuid` | uuid UNIQUE | Client-generated shift UUID |
 | `tenant_id` | FK → `tenants` | |
 | `outlet_id` | FK → `outlets` | |
 | `register_id` | FK → `registers` | |
 | `user_id` | FK → `users` | Cashier who opened the shift |
 | `opened_at` | timestampTz | |
 | `closed_at` | timestampTz nullable | |
-| `opening_cash` | bigint | Opening cash amount |
-| `expected_cash` | bigint | System-calculated expected cash (opening + cash-in − cash-out) |
-| `counted_cash` | bigint nullable | Physical cash count at shift close |
-| `diff_cash` | bigint | Difference between counted and expected cash |
-| `total_cash_sales` | bigint | Total cash sales during the shift |
-| `total_non_cash_sales` | bigint | Total non-cash sales during the shift |
-| `total_cash_in` | bigint | Total cash deposited during the shift |
-| `total_cash_out` | bigint | Total cash withdrawn during the shift |
+| `opening_cash` | bigint | Initial drawer float |
+| `expected_cash` | bigint | System-calculated expected drawer balance |
+| `counted_cash` | bigint nullable | Actual physical cash count entered at shift close |
+| `diff_cash` | bigint | Variance (`counted_cash - expected_cash`) |
+| `total_cash_sales` | bigint | Cash sales collected during shift |
+| `total_non_cash_sales` | bigint | Non-cash sales processed during shift |
+| `total_cash_in` | bigint | Extra cash deposits during shift |
+| `total_cash_out` | bigint | Petty cash withdrawals during shift |
 | `status` | string(30) | `open`, `closed`, `reconciled` |
 | `note` | text nullable | |
-| `close_note` | text nullable | |
 
 #### `cash_movements`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
 | `shift_id` | FK → `shifts` | |
-| `type` | string(30) | e.g. `cash_in`, `cash_out` |
-| `amount` | bigint | |
-| `category` | string(50) nullable | |
-| `reason` | text | |
-| `sale_id` | FK → `sales` nullable | Linked sale if movement is from a transaction |
-| `user_id` | FK → `users` | |
+| `type` | string(30) | `sale_cash`, `cash_in`, `cash_out` |
+| `amount` | bigint | Movement amount |
+| `category` | string(50) nullable | Expense category |
+| `reason` | text | Movement purpose or receipt reference |
+| `sale_id` | FK → `sales` nullable | Linked transaction if applicable |
+| `user_id` | FK → `users` | Cashier |
 
 ---
 
-### Inventory
+### Inventory & Stock Ledger
 
 #### `suppliers`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
 | `tenant_id` | FK → `tenants` | |
 | `code` | string(50) | UNIQUE per tenant |
-| `name` | string(100) | |
-| `phone` | string(30) nullable | |
-| `address` | text nullable | |
+| `name` | string(100) | Supplier name |
+| `phone` | string(30) nullable | Contact phone number |
+| `address` | text nullable | Address |
 | `is_active` | boolean | |
 
-#### `goods_receipts` *(GRN — Goods Receipt Note)*
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | bigint PK | |
-| `tenant_id` | FK → `tenants` | |
-| `outlet_id` | FK → `outlets` | |
-| `supplier_id` | FK → `suppliers` nullable | |
-| `receipt_no` | string(50) | Auto-generated: `GRN-YYYYMMDD-NNNNN`, UNIQUE per outlet |
-| `supplier_invoice_no` | string(100) nullable | |
-| `status` | string(20) | `completed` |
-| `total_cost` | bigint | |
-| `note` | text nullable | |
-| `received_at` | timestampTz | |
-| `user_id` | FK → `users` | |
-
-#### `goods_receipt_items`
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | bigint PK | |
-| `goods_receipt_id` | FK → `goods_receipts` | |
-| `variant_id` | FK → `product_variants` | |
-| `unit_id` | FK → `units` | Receiving unit (may differ from base unit) |
-| `qty` | decimal(14,3) | Quantity in receiving unit |
-| `conversion_factor` | decimal(14,3) | Conversion factor to base unit |
-| `base_qty` | decimal(14,3) | Quantity in base unit (`qty × conversion_factor`) |
-| `unit_cost` | bigint | Cost per receiving unit |
-| `base_unit_cost` | bigint | Cost per base unit (`unit_cost ÷ factor`) |
-| `line_total` | bigint | `qty × unit_cost` |
-| `batch_no` | string nullable | |
-| `expired_date` | date nullable | |
-
-#### `goods_receipt_counters`
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | bigint PK | |
-| `outlet_id` | FK → `outlets` | UNIQUE with `counter_date` |
-| `counter_date` | date | |
-| `last_number` | bigint | Last issued GRN number for the day |
+#### `goods_receipts` & `goods_receipt_items`
+Header and line-item tables for Goods Receipt Notes (GRN).
+- Generates atomic document numbers (`GRN-YYYYMMDD-XXXXX`).
+- Line items convert received units to base units using `conversion_factor`.
+- Recalculates product Moving Average Cost (HPP) in real-time.
+- Automatically inserts positive entries into `stock_movements`.
 
 #### `stock_levels`
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `outlet_id` | FK → `outlets` | Composite PK |
 | `variant_id` | FK → `product_variants` | Composite PK |
-| `qty` | decimal(14,3) | Current stock quantity (base unit) |
-| `reorder_point` | decimal(14,3) | Minimum stock threshold for reorder alert |
+| `qty` | decimal(14,3) | Current stock balance in base unit |
+| `reorder_point` | decimal(14,3) | Low-stock alert threshold |
 
-#### `stock_movements` *(Ledger)*
+#### `stock_movements` *(Append-only Ledger)*
 | Column | Type | Description |
-|--------|------|-------------|
+|---|---|---|
 | `id` | bigint PK | |
 | `outlet_id` | FK → `outlets` | |
 | `variant_id` | FK → `product_variants` | |
-| `type` | string(30) | e.g. `receipt`, `sale`, `opname`, `adjustment` |
-| `qty_change` | decimal(14,3) | Positive = in, Negative = out |
-| `qty_after` | decimal(14,3) | Stock balance after the movement |
-| `unit_cost` | bigint | Cost of goods (COGS) per base unit at time of movement |
-| `ref_type` | string(50) nullable | Source document type (e.g. `goods_receipts`) |
-| `ref_id` | bigint nullable | Source document ID |
-| `batch_id` | bigint nullable | |
-| `note` | text nullable | |
+| `type` | string(30) | `receipt`, `sale`, `opname`, `return`, `adjustment` |
+| `qty_change` | decimal(14,3) | Positive (in) or negative (out) |
+| `qty_after` | decimal(14,3) | Balance snapshot after the movement |
+| `unit_cost` | bigint | Cost of goods (COGS) at time of movement |
+| `ref_type` | string(50) nullable | Reference entity (e.g. `goods_receipts`, `sales`, `stock_opnames`) |
+| `ref_id` | bigint nullable | Reference entity ID |
+| `note` | text nullable | Audit note |
 | `user_id` | FK → `users` | |
-| `created_at` | timestampTz | |
+| `created_at` | timestampTz | Movement timestamp |
 
-#### `stock_opname_counters`
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | bigint PK | |
-| `outlet_id` | FK → `outlets` | UNIQUE with `counter_date` |
-| `counter_date` | date | |
-| `last_number` | bigint | Last issued opname number for the day |
-
-#### `stock_opnames`
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | bigint PK | |
-| `tenant_id` | FK → `tenants` | |
-| `outlet_id` | FK → `outlets` | |
-| `opname_no` | string(50) | UNIQUE per outlet |
-| `status` | string(20) | `draft`, `completed` |
-| `note` | text nullable | |
-| `opname_at` | timestampTz | Timestamp of the physical count |
-| `user_id` | FK → `users` | |
-
-#### `stock_opname_items`
-| Column | Type | Description |
-|--------|------|-------------|
-| `id` | bigint PK | |
-| `stock_opname_id` | FK → `stock_opnames` | |
-| `variant_id` | FK → `product_variants` | |
-| `system_qty` | decimal(14,3) | Stock quantity according to system at time of opname |
-| `physical_qty` | decimal(14,3) | Actual physical count |
-| `diff_qty` | decimal(14,3) | Difference (`physical_qty − system_qty`) |
-| `unit_cost` | bigint | Cost of goods (COGS) per base unit at time of opname (for variance valuation) |
-| `reason` | string(255) nullable | Explanation for discrepancy |
+#### `stock_opnames` & `stock_opname_items`
+Physical stock take audit tables:
+- Records `system_qty`, `physical_qty`, `diff_qty`, and `unit_cost`.
+- Writes balancing adjustment entries to `stock_movements` to reconcile actual counts.
 
 ---
 
-### Entity Relationship (Summary ERD)
+### Member
+
+#### `departments`
+| Column | Type | Description |
+|---|---|---|
+| `id` | bigint PK | |
+| `tenant_id` | FK → `tenants` | |
+| `code` | string(30) | Corporate or institutional department code |
+| `name` | string(100) | Department name |
+| `is_active` | boolean | |
+
+#### `member_types`
+| Column | Type | Description |
+|---|---|---|
+| `id` | bigint PK | |
+| `tenant_id` | FK → `tenants` | |
+| `name` | string(100) | Tier name (e.g. Regular, Employee, VIP) |
+| `discount_percent` | decimal(5,2) | Automatic percentage discount on sales |
+| `default_credit_limit` | bigint | Default ceiling for credit/payroll deductions |
+| `points_rate` | decimal(5,2) | Loyalty points accumulation rate |
+| `is_active` | boolean | |
+
+#### `members`
+| Column | Type | Description |
+|---|---|---|
+| `id` | bigint PK | |
+| `tenant_id` | FK → `tenants` | |
+| `member_no` | string(50) | UNIQUE per tenant |
+| `member_type_id` | FK → `member_types` | Associated membership tier |
+| `department_id` | FK → `departments` nullable | Associated company/department |
+| `name` | string(150) | Member full name |
+| `card_code` | string(100) | Barcode / NFC / QR card code |
+| `phone` | string(30) nullable | Contact phone number |
+| `email` | string(100) nullable | Email address |
+| `credit_limit` | bigint | Approved credit ceiling |
+| `status` | string(20) | `active`, `inactive`, `blocked` |
+
+#### `member_wallets`
+| Column | Type | Description |
+|---|---|---|
+| `member_id` | FK → `members` PK | One-to-one relationship |
+| `balance` | bigint | Prepaid wallet balance (enforces `balance >= 0`) |
+| `credit_used` | bigint | Outstanding credit / payroll deduction total |
+
+---
+
+## Entity Relationship Diagram (ERD)
 
 ```
 tenants
   ├── outlets (tenant_id)
   │     ├── user_outlets (outlet_id) ←─ users (user_id)
   │     ├── outlet_modules (outlet_id)
-  │     ├── devices (outlet_id)
-  │     ├── settings (outlet_id)
   │     ├── registers (outlet_id)
   │     │     └── shifts (register_id)
   │     │           └── cash_movements (shift_id)
   │     ├── sales (outlet_id)
   │     │     ├── sale_items (sale_id)
-  │     │     │     └── sale_discounts (sale_item_id)
-  │     │     ├── sale_discounts (sale_id)
-  │     │     └── sale_payments (sale_id)
+  │     │     ├── sale_payments (sale_id)
+  │     │     └── sale_returns (sale_id)
+  │     │           └── sale_return_items (return_id)
   │     ├── receipt_counters (outlet_id)
+  │     ├── return_counters (outlet_id)
   │     ├── goods_receipts (outlet_id)
-  │     │     ├── goods_receipt_items (goods_receipt_id)
-  │     │     └── goods_receipt_counters (outlet_id)
+  │     │     └── goods_receipt_items (goods_receipt_id)
+  │     ├── goods_receipt_counters (outlet_id)
   │     ├── stock_levels (outlet_id)
   │     ├── stock_movements (outlet_id)
   │     ├── stock_opnames (outlet_id)
-  │     │     ├── stock_opname_items (stock_opname_id)
-  │     │     └── stock_opname_counters (outlet_id)
+  │     │     └── stock_opname_items (stock_opname_id)
+  │     └── stock_opname_counters (outlet_id)
   ├── users (tenant_id)
-  ├── settings (tenant_id)
   ├── taxes (tenant_id)
   ├── payment_methods (tenant_id)
   ├── categories (tenant_id, parent_id → self)
   ├── units (tenant_id)
-  ├── price_lists (tenant_id)
-  ├── promotions (tenant_id)
+  ├── products (tenant_id)
+  │     └── product_variants (product_id)
+  │           ├── variant_units (variant_id)
+  │           └── variant_barcodes (variant_id)
   ├── suppliers (tenant_id)
-  └── products (tenant_id)
-        └── product_variants (product_id)
-              ├── variant_units (variant_id)
-              ├── variant_barcodes (variant_id)
-              └── prices (variant_id)
+  ├── departments (tenant_id)
+  ├── member_types (tenant_id)
+  └── members (tenant_id)
+        └── member_wallets (member_id)
 ```
 
+---
 
 ## License
 
-This is a private project.
+This is a private project. All rights reserved.
