@@ -173,6 +173,25 @@ export function ReportPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Pindahkan pemilih tanggal ke KIRI agar popup kalender punya ruang ke kanan */}
+          <div className="flex items-center gap-2 bg-[#F5F6FA] px-3 h-10 rounded-xl text-xs">
+            <Calendar className="w-3.5 h-3.5 text-slate-400" />
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="bg-transparent text-[#1c1c1e] font-medium focus:outline-none"
+            />
+            <span className="text-slate-400">—</span>
+            <input
+              type="date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="bg-transparent text-[#1c1c1e] font-medium focus:outline-none"
+            />
+          </div>
+
+          {/* Tombol cepat diletakkan di KANAN */}
           <div className="flex items-center gap-1 bg-[#F5F6FA] p-1 rounded-xl text-xs">
             <button
               type="button"
@@ -195,23 +214,6 @@ export function ReportPage() {
             >
               Bulan Ini
             </button>
-          </div>
-
-          <div className="flex items-center gap-2 bg-[#F5F6FA] px-3 h-10 rounded-xl text-xs">
-            <Calendar className="w-3.5 h-3.5 text-slate-400" />
-            <input
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="bg-transparent text-[#1c1c1e] font-medium focus:outline-none"
-            />
-            <span className="text-slate-400">—</span>
-            <input
-              type="date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="bg-transparent text-[#1c1c1e] font-medium focus:outline-none"
-            />
           </div>
         </div>
       </div>
