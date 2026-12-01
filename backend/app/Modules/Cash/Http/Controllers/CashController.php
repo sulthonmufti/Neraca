@@ -3,12 +3,14 @@
 namespace App\Modules\Cash\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use App\Modules\Cash\Services\CloseShiftService;
 use App\Modules\Cash\Services\OpenShiftService;
 use App\Modules\Cash\Services\RecordCashMovementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
+use Carbon\Carbon;
 
 class CashController extends Controller
 {
@@ -164,6 +166,63 @@ class CashController extends Controller
                 'expected_cash' => $expectedCash,
                 'movements' => $shift->cashMovements,
             ],
+        ]);
+    }
+
+    public function listShifts(Request $request): JsonResponse
+    {
+        $outletId = $request->query('outlet_id');
+        $startDate = $request->query('start_date');
+        $endDate = $request->query('end_date');
+
+        $start = $startDate
+            ? Carbon::parse($startDate, 'Asia/Jakarta')->startOfDay()
+            : Carbon::now('Asia/Jakarta')->startOfDay();
+
+        $end = $endDate
+            ? Carbon::parse($endDate, 'Asia/Jakarta')->endOfDay()
+            : Carbon::now('Asia/Jakarta')->endOfDay();
+
+        $shifts = \App\Modules\Cash\Models\Shift::with(['cashMovements'])
+            ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId))
+            ->whereBetween('opened_at', [$start, $end])
+            ->orderByDesc('opened_at')
+            ->get();
+
+        $userIds = $shifts->pluck('opened_by')
+            ->merge($shifts->pluck('closed_by'))
+            ->filter()
+            ->unique()
+            ->all();
+        $users = User::whereIn('id', $userIds)->pluck('name', 'id');
+
+        $data = $shifts->map(function ($shift) use ($users) {
+            $movementsSum = (int) $shift->cashMovements->sum('amount');
+            $expectedCash = $shift->status === 'closed' && $shift->expected_cash !== null
+                ? (int) $shift->expected_cash
+                : (int) $shift->opening_cash + $movementsSum;
+
+            return [
+                'id' => $shift->id,
+                'outlet_id' => $shift->outlet_id,
+                'register_id' => $shift->register_id,
+                'status' => $shift->status,
+                'opened_by_name' => $users[$shift->opened_by] ?? 'Kasir',
+                'closed_by_name' => $shift->closed_by ? ($users[$shift->closed_by] ?? '-') : '-',
+                'opened_at' => $shift->opened_at,
+                'closed_at' => $shift->closed_at,
+                'opening_cash' => (int) $shift->opening_cash,
+                'expected_cash' => $expectedCash,
+                'counted_cash' => $shift->counted_cash !== null ? (int) $shift->counted_cash : null,
+                'diff_cash' => $shift->diff_cash !== null ? (int) $shift->diff_cash : null,
+                'note' => $shift->note,
+                'movements_count' => $shift->cashMovements->count(),
+            ];
+        });
+
+        return response()->json([
+            'success' => true,
+            'data' => $data,
         ]);
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Modules\Sales\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use App\Modules\Sales\Models\Sale;
 use App\Modules\Sales\Services\CreateSaleService;
 use App\Modules\Sales\Services\PayHoldSaleService;
@@ -13,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use App\Modules\Member\Models\Member;
 use Illuminate\Support\Facades\DB;
+use Carbon\Carbon;
 
 class SaleController extends Controller
 {
@@ -31,6 +33,47 @@ class SaleController extends Controller
         $this->voidSaleService = $voidSaleService;
         $this->returnSaleService = $returnSaleService;
         $this->payHoldSaleService = $payHoldSaleService;
+    }
+
+    public function index(Request $request): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $outletId = $request->query('outlet_id');
+        $startDate = $request->query('start_date');
+        $endDate = $request->query('end_date');
+        $status = $request->query('status');
+        $search = trim((string) $request->query('search', ''));
+
+        $start = $startDate
+            ? Carbon::parse($startDate, 'Asia/Jakarta')->startOfDay()
+            : Carbon::now('Asia/Jakarta')->startOfDay();
+
+        $end = $endDate
+            ? Carbon::parse($endDate, 'Asia/Jakarta')->endOfDay()
+            : Carbon::now('Asia/Jakarta')->endOfDay();
+
+        $sales = Sale::with(['items', 'payments.paymentMethod', 'member'])
+            ->where('tenant_id', $tenantId)
+            ->whereIn('status', ['completed', 'voided'])
+            ->whereBetween('sold_at', [$start, $end])
+            ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId))
+            ->when($status, fn ($q) => $q->where('status', $status))
+            ->when($search !== '', fn ($q) => $q->where('receipt_no', 'ilike', "%{$search}%"))
+            ->orderByDesc('sold_at')
+            ->get();
+
+        // Lampirkan nama kasir secara aman tanpa bergantung pada relasi tambahan
+        $cashierIds = $sales->pluck('cashier_id')->filter()->unique()->all();
+        $cashiers = User::whereIn('id', $cashierIds)->pluck('name', 'id');
+
+        $sales->each(function ($sale) use ($cashiers) {
+            $sale->cashier_name = $cashiers[$sale->cashier_id] ?? 'Kasir';
+        });
+
+        return response()->json([
+            'success' => true,
+            'data' => $sales,
+        ]);
     }
 
     public function store(Request $request): JsonResponse
