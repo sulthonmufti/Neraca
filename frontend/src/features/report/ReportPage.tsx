@@ -211,23 +211,25 @@ function downloadCsv(filename: string, headers: string[], rows: (string | number
 function printThermalReceipt(sale: SaleRecord, outletName: string) {
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';
-  iframe.style.right = '0';
-  iframe.style.bottom = '0';
-  iframe.style.width = '0';
+  iframe.style.left = '-9999px';
+  iframe.style.top = '0';
+  iframe.style.width = '80mm';
   iframe.style.height = '0';
   iframe.style.border = '0';
   document.body.appendChild(iframe);
 
+  const totalQty = sale.items.reduce((sum, item) => sum + Number(item.qty), 0);
+
   const itemsHtml = sale.items
     .map(
       (it) => `
-      <tr>
-        <td colspan="2" style="padding-top:4px;font-weight:600;">${it.name_snapshot}</td>
-      </tr>
-      <tr>
-        <td style="font-size:11px;">${Number(it.qty)} x ${formatRp(Number(it.unit_price))}</td>
-        <td style="text-align:right;font-size:11px;">${formatRp(Number(it.line_total))}</td>
-      </tr>
+      <div style="margin-bottom:6px;">
+        <div style="font-weight:600;color:#1c1c1e;">${it.name_snapshot}</div>
+        <div style="display:flex;justify-content:space-between;color:#475569;">
+          <span>${Number(it.qty)} x ${formatRp(Number(it.unit_price))}</span>
+          <span style="font-weight:500;color:#1c1c1e;">${formatRp(Number(it.line_total))}</span>
+        </div>
+      </div>
     `
     )
     .join('');
@@ -235,10 +237,10 @@ function printThermalReceipt(sale: SaleRecord, outletName: string) {
   const paymentsHtml = sale.payments
     .map(
       (p) => `
-      <tr>
-        <td>${p.payment_method?.name ?? 'Bayar'}</td>
-        <td style="text-align:right;">${formatRp(Number(p.amount))}</td>
-      </tr>
+      <div style="display:flex;justify-content:space-between;">
+        <span>Bayar (${p.payment_method?.name ?? 'Bayar'})</span>
+        <span>${formatRp(Number(p.amount))}</span>
+      </div>
     `
     )
     .join('');
@@ -250,67 +252,100 @@ function printThermalReceipt(sale: SaleRecord, outletName: string) {
         <meta charset="utf-8" />
         <title>Struk ${sale.receipt_no}</title>
         <style>
-          @page { size: 80mm auto; margin: 0; }
-          body {
-            width: 72mm;
-            margin: 0 auto;
-            padding: 8px 4px;
-            font-family: 'Courier New', monospace;
-            font-size: 12px;
-            color: #000;
+          * { box-sizing: border-box; }
+          html, body {
+            width: 80mm;
+            margin: 0;
+            padding: 0;
+            background: #ffffff;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
+            font-size: 11px;
+            line-height: 1.5;
+            color: #1c1c1e;
           }
+          #receipt-print-area {
+            width: 80mm;
+            padding: 4mm 5mm;
+            background: #ffffff;
+          }
+          .dashed { border-bottom: 1px dashed #94a3b8; }
+          .row { display: flex; justify-content: space-between; }
           .center { text-align: center; }
-          .line { border-top: 1px dashed #000; margin: 6px 0; }
-          table { width: 100%; border-collapse: collapse; }
         </style>
       </head>
       <body>
-        <div class="center">
-          <div style="font-size:15px;font-weight:bold;">${outletName}</div>
-          <div style="font-size:11px;">CETAK ULANG STRUK</div>
+        <div id="receipt-print-area">
+          <div class="center dashed" style="padding-bottom:10px;">
+            <div style="font-weight:700;font-size:14px;text-transform:uppercase;letter-spacing:0.05em;">
+              ${outletName}
+            </div>
+            ${sale.outlet?.address ? `<div style="font-size:10px;color:#64748b;margin-top:2px;">${sale.outlet.address}</div>` : ''}
+            ${sale.outlet?.phone ? `<div style="font-size:10px;color:#64748b;">Telp: ${sale.outlet.phone}</div>` : ''}
+            ${sale.outlet?.receipt_header ? `<div style="font-size:10px;color:#475569;margin-top:4px;white-space:pre-line;">${sale.outlet.receipt_header}</div>` : ''}
+            <div style="font-size:10px;font-weight:600;color:#475569;margin-top:4px;">CETAK ULANG STRUK</div>
+          </div>
+
+          <div class="dashed" style="padding:8px 0;font-size:10px;">
+            <div class="row"><span style="color:#64748b;">No. Struk</span><span style="font-weight:600;">${sale.receipt_no}</span></div>
+            <div class="row">
+              <span style="color:#64748b;">Tanggal</span>
+              <span>${new Date(sale.sold_at).toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+            </div>
+            <div class="row"><span style="color:#64748b;">Kasir</span><span>${sale.cashier_name ?? 'Kasir'}</span></div>
+            ${sale.member ? `<div class="row"><span style="color:#64748b;">Member</span><span>${sale.member.name}</span></div>` : ''}
+            ${sale.status === 'voided' ? `<div style="font-weight:700;margin-top:4px;">STATUS: VOID / DIBATALKAN</div>` : ''}
+          </div>
+
+          <div class="dashed" style="padding:8px 0;">
+            ${itemsHtml}
+          </div>
+
+          <div class="dashed" style="padding:8px 0;">
+            <div class="row" style="color:#475569;"><span>Subtotal (${totalQty} item)</span><span>${formatRp(Number(sale.subtotal))}</span></div>
+            ${Number(sale.discount_total) > 0 ? `<div class="row"><span>Diskon</span><span>-${formatRp(Number(sale.discount_total))}</span></div>` : ''}
+            ${Number(sale.tax_total) > 0 ? `<div class="row"><span>Pajak</span><span>${formatRp(Number(sale.tax_total))}</span></div>` : ''}
+            <div class="row" style="font-weight:700;font-size:12px;padding-top:6px;margin-top:4px;border-top:1px dashed #cbd5e1;">
+              <span>TOTAL</span>
+              <span>${formatRp(Number(sale.grand_total))}</span>
+            </div>
+            <div style="padding-top:4px;">
+              ${paymentsHtml}
+              <div class="row" style="font-weight:700;"><span>Kembalian</span><span>${formatRp(Number(sale.change_total))}</span></div>
+            </div>
+          </div>
+
+          <div class="center" style="padding-top:10px;">
+            <div style="font-weight:600;font-size:11px;white-space:pre-line;">
+              ${sale.outlet?.receipt_footer || 'Terima kasih atas kunjungan Anda!'}
+            </div>
+            <div style="font-size:9px;color:#94a3b8;padding-top:6px;">
+              --- Powered by Neraca POS ---
+            </div>
+          </div>
         </div>
-        <div class="line"></div>
-        <div style="font-size:11px;">
-          <div>No: ${sale.receipt_no}</div>
-          <div>Tgl: ${new Date(sale.sold_at).toLocaleString('id-ID')}</div>
-          <div>Kasir: ${sale.cashier_name ?? 'Kasir'}</div>
-          ${sale.member ? `<div>Member: ${sale.member.name}</div>` : ''}
-          ${sale.status === 'voided' ? `<div style="font-weight:bold;">STATUS: VOID / DIBATALKAN</div>` : ''}
-        </div>
-        <div class="line"></div>
-        <table>${itemsHtml}</table>
-        <div class="line"></div>
-        <table>
-          <tr><td>Subtotal</td><td style="text-align:right;">${formatRp(Number(sale.subtotal))}</td></tr>
-          ${Number(sale.discount_total) > 0 ? `<tr><td>Diskon</td><td style="text-align:right;">-${formatRp(Number(sale.discount_total))}</td></tr>` : ''}
-          ${Number(sale.tax_total) > 0 ? `<tr><td>Pajak</td><td style="text-align:right;">${formatRp(Number(sale.tax_total))}</td></tr>` : ''}
-          <tr style="font-weight:bold;font-size:13px;">
-            <td style="padding-top:4px;">TOTAL</td>
-            <td style="text-align:right;padding-top:4px;">${formatRp(Number(sale.grand_total))}</td>
-          </tr>
-        </table>
-        <div class="line"></div>
-        <table>
-          ${paymentsHtml}
-          <tr><td>Kembali</td><td style="text-align:right;">${formatRp(Number(sale.change_total))}</td></tr>
-        </table>
-        <div class="line"></div>
-        <div class="center" style="font-size:11px;margin-top:6px;">Terima kasih atas kunjungan Anda</div>
       </body>
     </html>
   `;
 
   const doc = iframe.contentWindow?.document;
-  if (doc) {
-    doc.open();
-    doc.write(html);
-    doc.close();
-    setTimeout(() => {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-      setTimeout(() => document.body.removeChild(iframe), 1000);
-    }, 250);
-  }
+  if (!doc) return;
+
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  setTimeout(() => {
+    const printEl = doc.getElementById('receipt-print-area');
+    const heightMm = Math.max(90, Math.ceil((printEl?.scrollHeight || 300) * 0.264583) + 16);
+
+    const pageStyle = doc.createElement('style');
+    pageStyle.textContent = `@page { size: 80mm ${heightMm}mm; margin: 0; }`;
+    doc.head.appendChild(pageStyle);
+
+    iframe.contentWindow?.focus();
+    iframe.contentWindow?.print();
+    setTimeout(() => document.body.removeChild(iframe), 1000);
+  }, 200);
 }
 
 function SortableTh({
