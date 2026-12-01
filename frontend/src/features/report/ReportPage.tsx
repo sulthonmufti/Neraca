@@ -1,6 +1,9 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   BarChart3,
   Calendar,
   CreditCard,
@@ -89,6 +92,70 @@ const toDateInput = (d: Date) => {
   return `${year}-${month}-${day}`;
 };
 
+type SortConfig = { key: string; dir: 'asc' | 'desc' } | null;
+
+function sortRows<T extends Record<string, any>>(rows: T[], config: SortConfig): T[] {
+  if (!config) return rows;
+  const { key, dir } = config;
+
+  return [...rows].sort((a, b) => {
+    const valA = a[key] ?? '';
+    const valB = b[key] ?? '';
+
+    const numA = Number(valA);
+    const numB = Number(valB);
+    const isNumeric = valA !== '' && valB !== '' && !Number.isNaN(numA) && !Number.isNaN(numB);
+
+    const cmp = isNumeric
+      ? numA - numB
+      : String(valA).localeCompare(String(valB), 'id-ID', { numeric: true });
+
+    return dir === 'asc' ? cmp : -cmp;
+  });
+}
+
+function SortableTh({
+  label,
+  sortKey,
+  sortConfig,
+  onSort,
+  align = 'left',
+}: {
+  label: string;
+  sortKey: string;
+  sortConfig: SortConfig;
+  onSort: (key: string) => void;
+  align?: 'left' | 'right';
+}) {
+  const isActive = sortConfig?.key === sortKey;
+
+  return (
+    <th
+      onClick={() => onSort(sortKey)}
+      className={`py-3 px-3 cursor-pointer select-none hover:text-[#1c1c1e] transition ${
+        align === 'right' ? 'text-right' : 'text-left'
+      }`}
+    >
+      <div
+        className={`inline-flex items-center gap-1 ${
+          align === 'right' ? 'justify-end' : 'justify-start'
+        }`}
+      >
+        <span>{label}</span>
+        {isActive ? (
+          sortConfig.dir === 'asc' ? (
+            <ArrowUp className="w-3 h-3 text-[#7c6fd6]" />
+          ) : (
+            <ArrowDown className="w-3 h-3 text-[#7c6fd6]" />
+          )
+        ) : (
+          <ArrowUpDown className="w-3 h-3 opacity-35" />
+        )}
+      </div>
+    </th>
+  );
+}
+
 export function ReportPage() {
   const outletId = useAuthStore((s) => s.outletId);
   const today = toDateInput(new Date());
@@ -96,6 +163,21 @@ export function ReportPage() {
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState(today);
   const [activeTab, setActiveTab] = useState<'daily' | 'product' | 'payment' | 'cashier'>('daily');
+  const [sortConfig, setSortConfig] = useState<SortConfig>(null);
+
+  const handleTabChange = (tab: 'daily' | 'product' | 'payment' | 'cashier') => {
+    setActiveTab(tab);
+    setSortConfig(null); // reset urutan saat pindah tab
+  };
+
+  const handleSort = (key: string) => {
+    setSortConfig((prev) => {
+      if (prev?.key === key) {
+        return { key, dir: prev.dir === 'desc' ? 'asc' : 'desc' };
+      }
+      return { key, dir: 'desc' }; // klik pertama langsung urut terbesar/terbanyak
+    });
+  };
 
   const setPresetRange = (daysBack: number | 'month') => {
     const now = new Date();
@@ -156,6 +238,10 @@ export function ReportPage() {
 
   const summary = summaryData?.summary;
   const dailyRows = summaryData?.daily_breakdown ?? [];
+  const sortedDaily = useMemo(() => sortRows(dailyRows, sortConfig), [dailyRows, sortConfig]);
+  const sortedProducts = useMemo(() => sortRows(productRows, sortConfig), [productRows, sortConfig]);
+  const sortedPayments = useMemo(() => sortRows(paymentRows, sortConfig), [paymentRows, sortConfig]);
+  const sortedCashiers = useMemo(() => sortRows(cashierRows, sortConfig), [cashierRows, sortConfig]);
   const marginPercent =
     summary && summary.net_sales > 0
       ? ((summary.gross_profit / summary.net_sales) * 100).toFixed(1)
@@ -287,7 +373,7 @@ export function ReportPage() {
         <div className="flex flex-wrap items-center gap-1.5 bg-[#F5F6FA] p-1.5 rounded-2xl w-fit">
           <button
             type="button"
-            onClick={() => setActiveTab('daily')}
+            onClick={() => handleTabChange('daily')}
             className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'daily' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
             }`}
@@ -297,7 +383,7 @@ export function ReportPage() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('product')}
+            onClick={() => handleTabChange('product')}
             className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'product' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
             }`}
@@ -307,7 +393,7 @@ export function ReportPage() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('payment')}
+            onClick={() => handleTabChange('payment')}
             className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'payment' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
             }`}
@@ -317,7 +403,7 @@ export function ReportPage() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('cashier')}
+            onClick={() => handleTabChange('cashier')}
             className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'cashier' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
             }`}
@@ -342,16 +428,16 @@ export function ReportPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wider text-slate-400">
-                    <th className="py-3 px-3">Tanggal</th>
-                    <th className="py-3 px-3 text-right">Transaksi</th>
-                    <th className="py-3 px-3 text-right">Penjualan Kotor</th>
-                    <th className="py-3 px-3 text-right">Diskon</th>
-                    <th className="py-3 px-3 text-right">Pajak</th>
-                    <th className="py-3 px-3 text-right">Total Diterima</th>
+                    <SortableTh label="Tanggal" sortKey="sale_date" sortConfig={sortConfig} onSort={handleSort} />
+                    <SortableTh label="Transaksi" sortKey="transactions_count" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="Penjualan Kotor" sortKey="gross_sales" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="Diskon" sortKey="discount_total" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="Pajak" sortKey="tax_total" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="Total Diterima" sortKey="grand_total" sortConfig={sortConfig} onSort={handleSort} align="right" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {dailyRows.map((row) => (
+                  {sortedDaily.map((row) => (
                     <tr key={row.sale_date} className="hover:bg-[#F5F6FA]/60">
                       <td className="py-3 px-3 font-semibold text-[#1c1c1e]">{row.sale_date}</td>
                       <td className="py-3 px-3 text-right text-slate-600">
@@ -392,16 +478,16 @@ export function ReportPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wider text-slate-400">
-                    <th className="py-3 px-3">Produk / SKU</th>
-                    <th className="py-3 px-3 text-right">Qty Terjual</th>
-                    <th className="py-3 px-3 text-right">Omzet</th>
-                    <th className="py-3 px-3 text-right">HPP (Modal)</th>
-                    <th className="py-3 px-3 text-right">Laba Kotor</th>
+                    <SortableTh label="Produk / SKU" sortKey="product_name" sortConfig={sortConfig} onSort={handleSort} />
+                    <SortableTh label="Qty Terjual" sortKey="total_qty_sold" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="Omzet" sortKey="total_revenue" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="HPP (Modal)" sortKey="total_cogs" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="Laba Kotor" sortKey="gross_profit" sortConfig={sortConfig} onSort={handleSort} align="right" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {productRows.map((row) => (
-                    <tr key={`${row.variant_id}-${row.sku}`} className="hover:bg-[#F5F6FA]/60">
+                  {sortedProducts.map((row) => (
+                    <tr key={`${row.variant_id}-${row.sku}-${row.product_name}`} className="hover:bg-[#F5F6FA]/60">
                       <td className="py-3 px-3">
                         <div className="font-semibold text-[#1c1c1e]">{row.product_name}</div>
                         <div className="text-[11px] font-mono text-slate-400">{row.sku}</div>
@@ -441,15 +527,15 @@ export function ReportPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wider text-slate-400">
-                    <th className="py-3 px-3">Metode Pembayaran</th>
-                    <th className="py-3 px-3">Tipe</th>
-                    <th className="py-3 px-3 text-right">Transaksi</th>
-                    <th className="py-3 px-3 text-right">Uang Diterima</th>
-                    <th className="py-3 px-3 text-right">Nilai Bersih</th>
+                    <SortableTh label="Metode Pembayaran" sortKey="name" sortConfig={sortConfig} onSort={handleSort} />
+                    <SortableTh label="Tipe" sortKey="type" sortConfig={sortConfig} onSort={handleSort} />
+                    <SortableTh label="Transaksi" sortKey="transactions_count" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="Uang Diterima" sortKey="total_received" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="Nilai Bersih" sortKey="net_amount" sortConfig={sortConfig} onSort={handleSort} align="right" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {paymentRows.map((row) => (
+                  {sortedPayments.map((row) => (
                     <tr key={row.payment_method_id} className="hover:bg-[#F5F6FA]/60">
                       <td className="py-3 px-3 font-semibold text-[#1c1c1e]">{row.name}</td>
                       <td className="py-3 px-3 uppercase text-[11px] font-mono text-slate-400">
@@ -487,15 +573,15 @@ export function ReportPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wider text-slate-400">
-                    <th className="py-3 px-3">Kasir</th>
-                    <th className="py-3 px-3 text-right">Transaksi</th>
-                    <th className="py-3 px-3 text-right">Penjualan Kotor</th>
-                    <th className="py-3 px-3 text-right">Diskon</th>
-                    <th className="py-3 px-3 text-right">Total Penjualan</th>
+                    <SortableTh label="Kasir" sortKey="cashier_name" sortConfig={sortConfig} onSort={handleSort} />
+                    <SortableTh label="Transaksi" sortKey="transactions_count" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="Penjualan Kotor" sortKey="gross_sales" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="Diskon" sortKey="discount_total" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="Total Penjualan" sortKey="grand_total" sortConfig={sortConfig} onSort={handleSort} align="right" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {cashierRows.map((row) => (
+                  {sortedCashiers.map((row) => (
                     <tr key={row.cashier_id} className="hover:bg-[#F5F6FA]/60">
                       <td className="py-3 px-3">
                         <div className="font-semibold text-[#1c1c1e]">{row.cashier_name}</div>

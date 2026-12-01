@@ -33,17 +33,6 @@ function DefaultHomeRedirect() {
   return <Navigate to={hasPermission('report.view') ? '/overview' : '/pos'} replace />;
 }
 
-function PlaceholderPage({ title }: { title: string }) {
-  return (
-    <div className="bg-white rounded-[24px] p-8 shadow-[0_4px_24px_rgba(20,20,40,0.03)]">
-      <h2 className="text-lg font-semibold text-[#1c1c1e]">{title}</h2>
-      <p className="text-sm text-slate-400 mt-1">
-        Halaman ini siap dibangun pada tahap berikutnya.
-      </p>
-    </div>
-  );
-}
-
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
