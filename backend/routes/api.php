@@ -24,6 +24,7 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
     Route::post('/auth/logout', [AuthController::class, 'logout']);
 
     // Endpoint Transaksi Penjualan (Sales)
+    Route::get('/sales', [SaleController::class, 'index']);
     Route::post('/sales', [SaleController::class, 'store']);
     Route::post('/sales/{id}/void', [SaleController::class, 'voidSale']);
     Route::post('/sales/{id}/returns', [SaleController::class, 'returnSale']);
@@ -33,6 +34,7 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
     Route::post('/sales/{id}/pay', [SaleController::class, 'payHold']);
 
     // Endpoint Shift & Mutasi Kas (Cash)
+    Route::get('/shifts', [CashController::class, 'listShifts']);
     Route::get('/shifts/current', [CashController::class, 'currentShift']);
     Route::post('/shifts/open', [CashController::class, 'openShift']);
     Route::post('/shifts/{id}/movements', [CashController::class, 'storeMovement']);

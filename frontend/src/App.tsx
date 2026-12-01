@@ -9,6 +9,7 @@ import { PosPage } from './features/pos/PosPage';
 import { CatalogPage } from './features/catalog/CatalogPage';
 import { InventoryPage } from './features/inventory/InventoryPage';
 import { MemberPage } from './features/member/MemberPage';
+import { ReportPage } from './features/report/ReportPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -30,17 +31,6 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 function DefaultHomeRedirect() {
   const hasPermission = useAuthStore((s) => s.hasPermission);
   return <Navigate to={hasPermission('report.view') ? '/overview' : '/pos'} replace />;
-}
-
-function PlaceholderPage({ title }: { title: string }) {
-  return (
-    <div className="bg-white rounded-[24px] p-8 shadow-[0_4px_24px_rgba(20,20,40,0.03)]">
-      <h2 className="text-lg font-semibold text-[#1c1c1e]">{title}</h2>
-      <p className="text-sm text-slate-400 mt-1">
-        Halaman ini siap dibangun pada tahap berikutnya.
-      </p>
-    </div>
-  );
 }
 
 export default function App() {
@@ -65,7 +55,7 @@ export default function App() {
             <Route path="catalog" element={<CatalogPage />} />
             <Route path="inventory" element={<InventoryPage />} />
             <Route path="members" element={<MemberPage />} />
-            <Route path="reports" element={<PlaceholderPage title="Laporan Penjualan" />} />
+            <Route path="reports" element={<ReportPage />} />
           </Route>
 
           <Route path="*" element={<Navigate to="/" replace />} />
