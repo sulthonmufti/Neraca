@@ -9,6 +9,7 @@ import { PosPage } from './features/pos/PosPage';
 import { CatalogPage } from './features/catalog/CatalogPage';
 import { InventoryPage } from './features/inventory/InventoryPage';
 import { MemberPage } from './features/member/MemberPage';
+import { ReportPage } from './features/report/ReportPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -65,7 +66,7 @@ export default function App() {
             <Route path="catalog" element={<CatalogPage />} />
             <Route path="inventory" element={<InventoryPage />} />
             <Route path="members" element={<MemberPage />} />
-            <Route path="reports" element={<PlaceholderPage title="Laporan Penjualan" />} />
+            <Route path="reports" element={<ReportPage />} />
           </Route>
 
           <Route path="*" element={<Navigate to="/" replace />} />
