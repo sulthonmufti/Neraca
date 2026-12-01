@@ -1,18 +1,27 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Ban,
   BarChart3,
   Calendar,
+  Clock,
   CreditCard,
+  Download,
+  History,
   Loader2,
   Package,
+  Printer,
   Receipt,
+  RotateCcw,
+  Search,
   TrendingUp,
   UserCheck,
   Wallet,
+  X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuthStore } from '../../stores/authStore';
@@ -78,6 +87,70 @@ interface CashierReportRow {
   grand_total: number;
 }
 
+interface SaleItem {
+  id: number;
+  variant_id: number;
+  name_snapshot: string;
+  sku_snapshot: string;
+  qty: number;
+  unit_price: number;
+  line_total: number;
+}
+
+interface SalePayment {
+  id: number;
+  payment_method_id: number;
+  amount: number;
+  payment_method?: { id: number; name: string; type: string };
+}
+
+interface SaleRecord {
+  id: number;
+  receipt_no: string;
+  status: 'completed' | 'voided';
+  subtotal: number;
+  discount_total: number;
+  tax_total: number;
+  grand_total: number;
+  paid_total: number;
+  change_total: number;
+  sold_at: string;
+  void_reason?: string | null;
+  cashier_name?: string;
+  member?: { id: number; name: string; member_no: string } | null;
+  outlet?: {
+    id: number;
+    name: string;
+    address?: string | null;
+    phone?: string | null;
+    receipt_header?: string | null;
+    receipt_footer?: string | null;
+  } | null;
+  items: SaleItem[];
+  payments: SalePayment[];
+}
+
+interface ShiftRecord {
+  id: number;
+  status: 'open' | 'closed';
+  opened_by_name: string;
+  closed_by_name: string;
+  opened_at: string;
+  closed_at: string | null;
+  opening_cash: number;
+  expected_cash: number;
+  counted_cash: number | null;
+  diff_cash: number | null;
+  note: string | null;
+  movements_count: number;
+}
+
+interface PaymentMethodOption {
+  id: number;
+  name: string;
+  type: string;
+}
+
 const formatRp = (n: number) =>
   new Intl.NumberFormat('id-ID', {
     style: 'currency',
@@ -112,6 +185,132 @@ function sortRows<T extends Record<string, any>>(rows: T[], config: SortConfig):
 
     return dir === 'asc' ? cmp : -cmp;
   });
+}
+
+function downloadCsv(filename: string, headers: string[], rows: (string | number)[][]) {
+  const escapeCell = (val: string | number) => {
+    const str = String(val ?? '');
+    return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+  };
+  const csvContent = [
+    headers.map(escapeCell).join(','),
+    ...rows.map((r) => r.map(escapeCell).join(',')),
+  ].join('\n');
+
+  const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+function printThermalReceipt(sale: SaleRecord, outletName: string) {
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  document.body.appendChild(iframe);
+
+  const itemsHtml = sale.items
+    .map(
+      (it) => `
+      <tr>
+        <td colspan="2" style="padding-top:4px;font-weight:600;">${it.name_snapshot}</td>
+      </tr>
+      <tr>
+        <td style="font-size:11px;">${Number(it.qty)} x ${formatRp(Number(it.unit_price))}</td>
+        <td style="text-align:right;font-size:11px;">${formatRp(Number(it.line_total))}</td>
+      </tr>
+    `
+    )
+    .join('');
+
+  const paymentsHtml = sale.payments
+    .map(
+      (p) => `
+      <tr>
+        <td>${p.payment_method?.name ?? 'Bayar'}</td>
+        <td style="text-align:right;">${formatRp(Number(p.amount))}</td>
+      </tr>
+    `
+    )
+    .join('');
+
+  const html = `
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="utf-8" />
+        <title>Struk ${sale.receipt_no}</title>
+        <style>
+          @page { size: 80mm auto; margin: 0; }
+          body {
+            width: 72mm;
+            margin: 0 auto;
+            padding: 8px 4px;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            color: #000;
+          }
+          .center { text-align: center; }
+          .line { border-top: 1px dashed #000; margin: 6px 0; }
+          table { width: 100%; border-collapse: collapse; }
+        </style>
+      </head>
+      <body>
+        <div class="center">
+          <div style="font-size:15px;font-weight:bold;">${outletName}</div>
+          <div style="font-size:11px;">CETAK ULANG STRUK</div>
+        </div>
+        <div class="line"></div>
+        <div style="font-size:11px;">
+          <div>No: ${sale.receipt_no}</div>
+          <div>Tgl: ${new Date(sale.sold_at).toLocaleString('id-ID')}</div>
+          <div>Kasir: ${sale.cashier_name ?? 'Kasir'}</div>
+          ${sale.member ? `<div>Member: ${sale.member.name}</div>` : ''}
+          ${sale.status === 'voided' ? `<div style="font-weight:bold;">STATUS: VOID / DIBATALKAN</div>` : ''}
+        </div>
+        <div class="line"></div>
+        <table>${itemsHtml}</table>
+        <div class="line"></div>
+        <table>
+          <tr><td>Subtotal</td><td style="text-align:right;">${formatRp(Number(sale.subtotal))}</td></tr>
+          ${Number(sale.discount_total) > 0 ? `<tr><td>Diskon</td><td style="text-align:right;">-${formatRp(Number(sale.discount_total))}</td></tr>` : ''}
+          ${Number(sale.tax_total) > 0 ? `<tr><td>Pajak</td><td style="text-align:right;">${formatRp(Number(sale.tax_total))}</td></tr>` : ''}
+          <tr style="font-weight:bold;font-size:13px;">
+            <td style="padding-top:4px;">TOTAL</td>
+            <td style="text-align:right;padding-top:4px;">${formatRp(Number(sale.grand_total))}</td>
+          </tr>
+        </table>
+        <div class="line"></div>
+        <table>
+          ${paymentsHtml}
+          <tr><td>Kembali</td><td style="text-align:right;">${formatRp(Number(sale.change_total))}</td></tr>
+        </table>
+        <div class="line"></div>
+        <div class="center" style="font-size:11px;margin-top:6px;">Terima kasih atas kunjungan Anda</div>
+      </body>
+    </html>
+  `;
+
+  const doc = iframe.contentWindow?.document;
+  if (doc) {
+    doc.open();
+    doc.write(html);
+    doc.close();
+    setTimeout(() => {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+      setTimeout(() => document.body.removeChild(iframe), 1000);
+    }, 250);
+  }
 }
 
 function SortableTh({
@@ -156,18 +355,36 @@ function SortableTh({
   );
 }
 
+type ReportTab = 'daily' | 'product' | 'payment' | 'cashier' | 'transactions' | 'shifts';
+
 export function ReportPage() {
+  const queryClient = useQueryClient();
   const outletId = useAuthStore((s) => s.outletId);
+  const user = useAuthStore((s) => s.user);
   const today = toDateInput(new Date());
 
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState(today);
-  const [activeTab, setActiveTab] = useState<'daily' | 'product' | 'payment' | 'cashier'>('daily');
+  const [activeTab, setActiveTab] = useState<ReportTab>('daily');
   const [sortConfig, setSortConfig] = useState<SortConfig>(null);
+  const [txSearch, setTxSearch] = useState('');
 
-  const handleTabChange = (tab: 'daily' | 'product' | 'payment' | 'cashier') => {
+  // Modal Void
+  const [voidTarget, setVoidTarget] = useState<SaleRecord | null>(null);
+  const [voidReason, setVoidReason] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  // Modal Retur
+  const [returnTarget, setReturnTarget] = useState<SaleRecord | null>(null);
+  const [returnReason, setReturnReason] = useState('');
+  const [refundMethodId, setRefundMethodId] = useState('');
+  const [returnItems, setReturnItems] = useState<
+    { sale_item_id: number; name: string; max_qty: number; qty: number; unit_price: number; restock: boolean }[]
+  >([]);
+
+  const handleTabChange = (tab: ReportTab) => {
     setActiveTab(tab);
-    setSortConfig(null); // reset urutan saat pindah tab
+    setSortConfig(null);
   };
 
   const handleSort = (key: string) => {
@@ -175,7 +392,7 @@ export function ReportPage() {
       if (prev?.key === key) {
         return { key, dir: prev.dir === 'desc' ? 'asc' : 'desc' };
       }
-      return { key, dir: 'desc' }; // klik pertama langsung urut terbesar/terbanyak
+      return { key, dir: 'desc' };
     });
   };
 
@@ -236,30 +453,214 @@ export function ReportPage() {
     },
   });
 
+  const { data: salesRows = [], isLoading: loadingSales } = useQuery<SaleRecord[]>({
+    queryKey: ['report-sales-history', queryParams, txSearch],
+    enabled: activeTab === 'transactions',
+    queryFn: async () => {
+      const res = await api.get('/sales', {
+        params: { ...queryParams, search: txSearch.trim() || undefined },
+      });
+      return res.data?.data ?? [];
+    },
+  });
+
+  const { data: shiftRows = [], isLoading: loadingShifts } = useQuery<ShiftRecord[]>({
+    queryKey: ['report-shifts-history', queryParams],
+    enabled: activeTab === 'shifts',
+    queryFn: async () => {
+      const res = await api.get('/shifts', { params: queryParams });
+      return res.data?.data ?? [];
+    },
+  });
+
+  const { data: paymentMethods = [] } = useQuery<PaymentMethodOption[]>({
+    queryKey: ['payment-methods'],
+    queryFn: async () => {
+      const res = await api.get('/payment-methods');
+      return res.data?.data ?? [];
+    },
+  });
+
+  // 2. Mutations: Void & Retur
+  const voidMutation = useMutation({
+    mutationFn: async () => {
+      if (!voidTarget) return;
+      await api.post(`/sales/${voidTarget.id}/void`, {
+        void_reason: voidReason.trim(),
+      });
+    },
+    onSuccess: () => {
+      setVoidTarget(null);
+      setVoidReason('');
+      setActionError(null);
+      queryClient.invalidateQueries({ queryKey: ['report-sales-history'] });
+      queryClient.invalidateQueries({ queryKey: ['report-summary'] });
+      queryClient.invalidateQueries({ queryKey: ['inventory-stocks'] });
+    },
+    onError: (err: any) => {
+      setActionError(err.response?.data?.message || 'Gagal membatalkan transaksi.');
+    },
+  });
+
+  const returnMutation = useMutation({
+    mutationFn: async () => {
+      if (!returnTarget) return;
+      const selected = returnItems.filter((i) => i.qty > 0);
+      if (selected.length === 0) throw new Error('Pilih minimal 1 item untuk diretur.');
+
+      await api.post(`/sales/${returnTarget.id}/returns`, {
+        reason: returnReason.trim(),
+        refund_method_id: Number(refundMethodId),
+        items: selected.map((i) => ({
+          sale_item_id: i.sale_item_id,
+          qty: i.qty,
+          amount: Math.round(i.qty * i.unit_price),
+          restock: i.restock,
+        })),
+      });
+    },
+    onSuccess: () => {
+      setReturnTarget(null);
+      setReturnReason('');
+      setActionError(null);
+      queryClient.invalidateQueries({ queryKey: ['report-sales-history'] });
+      queryClient.invalidateQueries({ queryKey: ['report-summary'] });
+      queryClient.invalidateQueries({ queryKey: ['inventory-stocks'] });
+    },
+    onError: (err: any) => {
+      setActionError(err.response?.data?.message || err.message || 'Gagal memproses retur.');
+    },
+  });
+
+  const openReturnModal = (sale: SaleRecord) => {
+    setActionError(null);
+    setReturnTarget(sale);
+    setReturnReason('');
+    setRefundMethodId(paymentMethods[0]?.id ? String(paymentMethods[0].id) : '');
+    setReturnItems(
+      sale.items.map((it) => ({
+        sale_item_id: it.id,
+        name: it.name_snapshot,
+        max_qty: Number(it.qty),
+        qty: 0,
+        unit_price: Number(it.unit_price),
+        restock: true,
+      }))
+    );
+  };
+
   const summary = summaryData?.summary;
   const dailyRows = summaryData?.daily_breakdown ?? [];
   const sortedDaily = useMemo(() => sortRows(dailyRows, sortConfig), [dailyRows, sortConfig]);
   const sortedProducts = useMemo(() => sortRows(productRows, sortConfig), [productRows, sortConfig]);
   const sortedPayments = useMemo(() => sortRows(paymentRows, sortConfig), [paymentRows, sortConfig]);
   const sortedCashiers = useMemo(() => sortRows(cashierRows, sortConfig), [cashierRows, sortConfig]);
+  const sortedSales = useMemo(() => sortRows(salesRows, sortConfig), [salesRows, sortConfig]);
+  const sortedShifts = useMemo(() => sortRows(shiftRows, sortConfig), [shiftRows, sortConfig]);
+
   const marginPercent =
     summary && summary.net_sales > 0
       ? ((summary.gross_profit / summary.net_sales) * 100).toFixed(1)
       : '0.0';
+
+  // Export CSV sesuai tab aktif
+  const handleExportCsv = () => {
+    const suffix = `${startDate}_sd_${endDate}.csv`;
+    if (activeTab === 'daily') {
+      downloadCsv(
+        `laporan_harian_${suffix}`,
+        ['Tanggal', 'Transaksi', 'Penjualan Kotor', 'Diskon', 'Pajak', 'Total Diterima'],
+        sortedDaily.map((r) => [
+          r.sale_date,
+          r.transactions_count,
+          r.gross_sales,
+          r.discount_total,
+          r.tax_total,
+          r.grand_total,
+        ])
+      );
+    } else if (activeTab === 'product') {
+      downloadCsv(
+        `laporan_produk_${suffix}`,
+        ['SKU', 'Nama Produk', 'Qty Terjual', 'Omzet', 'HPP', 'Laba Kotor'],
+        sortedProducts.map((r) => [
+          r.sku,
+          r.product_name,
+          r.total_qty_sold,
+          r.total_revenue,
+          r.total_cogs,
+          r.gross_profit,
+        ])
+      );
+    } else if (activeTab === 'payment') {
+      downloadCsv(
+        `laporan_pembayaran_${suffix}`,
+        ['Metode Pembayaran', 'Tipe', 'Transaksi', 'Uang Diterima', 'Nilai Bersih'],
+        sortedPayments.map((r) => [
+          r.name,
+          r.type,
+          r.transactions_count,
+          r.total_received,
+          r.net_amount,
+        ])
+      );
+    } else if (activeTab === 'cashier') {
+      downloadCsv(
+        `laporan_kasir_${suffix}`,
+        ['Nama Kasir', 'Email', 'Transaksi', 'Penjualan Kotor', 'Diskon', 'Total Penjualan'],
+        sortedCashiers.map((r) => [
+          r.cashier_name,
+          r.cashier_email,
+          r.transactions_count,
+          r.gross_sales,
+          r.discount_total,
+          r.grand_total,
+        ])
+      );
+    } else if (activeTab === 'transactions') {
+      downloadCsv(
+        `riwayat_transaksi_${suffix}`,
+        ['No. Struk', 'Waktu', 'Kasir', 'Member', 'Status', 'Total'],
+        sortedSales.map((s) => [
+          s.receipt_no,
+          new Date(s.sold_at).toLocaleString('id-ID'),
+          s.cashier_name ?? 'Kasir',
+          s.member?.name ?? 'Umum',
+          s.status,
+          s.grand_total,
+        ])
+      );
+    } else if (activeTab === 'shifts') {
+      downloadCsv(
+        `riwayat_shift_${suffix}`,
+        ['ID Shift', 'Buka', 'Tutup', 'Kasir Buka', 'Kas Awal', 'Ekspektasi', 'Kas Fisik', 'Selisih', 'Status'],
+        sortedShifts.map((sh) => [
+          sh.id,
+          new Date(sh.opened_at).toLocaleString('id-ID'),
+          sh.closed_at ? new Date(sh.closed_at).toLocaleString('id-ID') : '-',
+          sh.opened_by_name,
+          sh.opening_cash,
+          sh.expected_cash,
+          sh.counted_cash ?? 0,
+          sh.diff_cash ?? 0,
+          sh.status,
+        ])
+      );
+    }
+  };
 
   return (
     <div className="space-y-5 pb-8">
       {/* Header & Filter Tanggal */}
       <div className="bg-white rounded-[24px] p-5 shadow-[0_4px_24px_rgba(20,20,40,0.03)] flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-[#1c1c1e]">Laporan Penjualan</h1>
+          <h1 className="text-xl font-bold text-[#1c1c1e]">Laporan & Riwayat Transaksi</h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Pantau omzet, estimasi laba kotor (HPP), performa produk, metode bayar, dan kasir.
+            Pantau omzet, laba kotor, riwayat struk (void/retur), rekap shift, dan ekspor Excel/CSV.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Pindahkan pemilih tanggal ke KIRI agar popup kalender punya ruang ke kanan */}
           <div className="flex items-center gap-2 bg-[#F5F6FA] px-3 h-10 rounded-xl text-xs">
             <Calendar className="w-3.5 h-3.5 text-slate-400" />
             <input
@@ -277,7 +678,6 @@ export function ReportPage() {
             />
           </div>
 
-          {/* Tombol cepat diletakkan di KANAN */}
           <div className="flex items-center gap-1 bg-[#F5F6FA] p-1 rounded-xl text-xs">
             <button
               type="button"
@@ -301,6 +701,15 @@ export function ReportPage() {
               Bulan Ini
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="h-10 px-4 rounded-xl bg-[#1c1c1e] hover:bg-black text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export CSV
+          </button>
         </div>
       </div>
 
@@ -368,49 +777,84 @@ export function ReportPage() {
         </div>
       </div>
 
-      {/* Navigasi Tab Laporan */}
+      {/* Navigasi 6 Tab Laporan */}
       <div className="bg-white rounded-[24px] p-5 shadow-[0_4px_24px_rgba(20,20,40,0.03)] space-y-4">
-        <div className="flex flex-wrap items-center gap-1.5 bg-[#F5F6FA] p-1.5 rounded-2xl w-fit">
-          <button
-            type="button"
-            onClick={() => handleTabChange('daily')}
-            className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-              activeTab === 'daily' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
-            }`}
-          >
-            <Calendar className="w-3.5 h-3.5" />
-            Harian
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTabChange('product')}
-            className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-              activeTab === 'product' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
-            }`}
-          >
-            <Package className="w-3.5 h-3.5" />
-            Per Produk
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTabChange('payment')}
-            className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-              activeTab === 'payment' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
-            }`}
-          >
-            <CreditCard className="w-3.5 h-3.5" />
-            Metode Bayar
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTabChange('cashier')}
-            className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-              activeTab === 'cashier' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
-            }`}
-          >
-            <UserCheck className="w-3.5 h-3.5" />
-            Per Kasir
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5 bg-[#F5F6FA] p-1.5 rounded-2xl w-fit">
+            <button
+              type="button"
+              onClick={() => handleTabChange('daily')}
+              className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'daily' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              Harian
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('product')}
+              className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'product' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
+              }`}
+            >
+              <Package className="w-3.5 h-3.5" />
+              Per Produk
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('payment')}
+              className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'payment' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
+              }`}
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              Metode Bayar
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('cashier')}
+              className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'cashier' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
+              }`}
+            >
+              <UserCheck className="w-3.5 h-3.5" />
+              Per Kasir
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('transactions')}
+              className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'transactions' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
+              }`}
+            >
+              <History className="w-3.5 h-3.5" />
+              Riwayat Transaksi
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('shifts')}
+              className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'shifts' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              Riwayat Shift
+            </button>
+          </div>
+
+          {activeTab === 'transactions' && (
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={txSearch}
+                onChange={(e) => setTxSearch(e.target.value)}
+                placeholder="Cari no. struk..."
+                className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#F5F6FA] text-xs focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
+              />
+            </div>
+          )}
         </div>
 
         {/* TAB 1: HARIAN */}
@@ -440,21 +884,11 @@ export function ReportPage() {
                   {sortedDaily.map((row) => (
                     <tr key={row.sale_date} className="hover:bg-[#F5F6FA]/60">
                       <td className="py-3 px-3 font-semibold text-[#1c1c1e]">{row.sale_date}</td>
-                      <td className="py-3 px-3 text-right text-slate-600">
-                        {Number(row.transactions_count)}
-                      </td>
-                      <td className="py-3 px-3 text-right text-slate-600">
-                        {formatRp(Number(row.gross_sales))}
-                      </td>
-                      <td className="py-3 px-3 text-right text-rose-500">
-                        -{formatRp(Number(row.discount_total))}
-                      </td>
-                      <td className="py-3 px-3 text-right text-slate-500">
-                        {formatRp(Number(row.tax_total))}
-                      </td>
-                      <td className="py-3 px-3 text-right font-bold text-[#7c6fd6]">
-                        {formatRp(Number(row.grand_total))}
-                      </td>
+                      <td className="py-3 px-3 text-right text-slate-600">{Number(row.transactions_count)}</td>
+                      <td className="py-3 px-3 text-right text-slate-600">{formatRp(Number(row.gross_sales))}</td>
+                      <td className="py-3 px-3 text-right text-rose-500">-{formatRp(Number(row.discount_total))}</td>
+                      <td className="py-3 px-3 text-right text-slate-500">{formatRp(Number(row.tax_total))}</td>
+                      <td className="py-3 px-3 text-right font-bold text-[#7c6fd6]">{formatRp(Number(row.grand_total))}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -492,18 +926,10 @@ export function ReportPage() {
                         <div className="font-semibold text-[#1c1c1e]">{row.product_name}</div>
                         <div className="text-[11px] font-mono text-slate-400">{row.sku}</div>
                       </td>
-                      <td className="py-3 px-3 text-right font-semibold text-[#1c1c1e]">
-                        {Number(row.total_qty_sold)}
-                      </td>
-                      <td className="py-3 px-3 text-right font-semibold text-[#7c6fd6]">
-                        {formatRp(Number(row.total_revenue))}
-                      </td>
-                      <td className="py-3 px-3 text-right text-slate-500">
-                        {formatRp(Number(row.total_cogs))}
-                      </td>
-                      <td className="py-3 px-3 text-right font-bold text-emerald-700">
-                        {formatRp(Number(row.gross_profit))}
-                      </td>
+                      <td className="py-3 px-3 text-right font-semibold text-[#1c1c1e]">{Number(row.total_qty_sold)}</td>
+                      <td className="py-3 px-3 text-right font-semibold text-[#7c6fd6]">{formatRp(Number(row.total_revenue))}</td>
+                      <td className="py-3 px-3 text-right text-slate-500">{formatRp(Number(row.total_cogs))}</td>
+                      <td className="py-3 px-3 text-right font-bold text-emerald-700">{formatRp(Number(row.gross_profit))}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -512,7 +938,7 @@ export function ReportPage() {
           </div>
         )}
 
-        {/* TAB 3: PER METODE PEMBAYARAN */}
+        {/* TAB 3: METODE PEMBAYARAN */}
         {activeTab === 'payment' && (
           <div className="overflow-x-auto">
             {loadingPayment ? (
@@ -538,18 +964,10 @@ export function ReportPage() {
                   {sortedPayments.map((row) => (
                     <tr key={row.payment_method_id} className="hover:bg-[#F5F6FA]/60">
                       <td className="py-3 px-3 font-semibold text-[#1c1c1e]">{row.name}</td>
-                      <td className="py-3 px-3 uppercase text-[11px] font-mono text-slate-400">
-                        {row.type}
-                      </td>
-                      <td className="py-3 px-3 text-right text-slate-600">
-                        {Number(row.transactions_count)}
-                      </td>
-                      <td className="py-3 px-3 text-right text-slate-500">
-                        {formatRp(Number(row.total_received))}
-                      </td>
-                      <td className="py-3 px-3 text-right font-bold text-[#7c6fd6]">
-                        {formatRp(Number(row.net_amount))}
-                      </td>
+                      <td className="py-3 px-3 uppercase text-[11px] font-mono text-slate-400">{row.type}</td>
+                      <td className="py-3 px-3 text-right text-slate-600">{Number(row.transactions_count)}</td>
+                      <td className="py-3 px-3 text-right text-slate-500">{formatRp(Number(row.total_received))}</td>
+                      <td className="py-3 px-3 text-right font-bold text-[#7c6fd6]">{formatRp(Number(row.net_amount))}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -587,17 +1005,125 @@ export function ReportPage() {
                         <div className="font-semibold text-[#1c1c1e]">{row.cashier_name}</div>
                         <div className="text-[11px] text-slate-400">{row.cashier_email}</div>
                       </td>
-                      <td className="py-3 px-3 text-right text-slate-600">
-                        {Number(row.transactions_count)}
+                      <td className="py-3 px-3 text-right text-slate-600">{Number(row.transactions_count)}</td>
+                      <td className="py-3 px-3 text-right text-slate-600">{formatRp(Number(row.gross_sales))}</td>
+                      <td className="py-3 px-3 text-right text-rose-500">-{formatRp(Number(row.discount_total))}</td>
+                      <td className="py-3 px-3 text-right font-bold text-[#7c6fd6]">{formatRp(Number(row.grand_total))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+
+        {/* TAB 5: RIWAYAT TRANSAKSI (CETAK ULANG, VOID, RETUR) */}
+        {activeTab === 'transactions' && (
+          <div className="overflow-x-auto">
+            {loadingSales ? (
+              <div className="flex items-center justify-center py-12 text-slate-400 text-sm gap-2">
+                <Loader2 className="w-4 h-4 animate-spin" /> Memuat riwayat transaksi...
+              </div>
+            ) : sortedSales.length === 0 ? (
+              <div className="text-center py-12 text-slate-400 text-sm">
+                Belum ada transaksi pada periode ini.
+              </div>
+            ) : (
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wider text-slate-400">
+                    <SortableTh label="No. Struk & Waktu" sortKey="sold_at" sortConfig={sortConfig} onSort={handleSort} />
+                    <SortableTh label="Kasir & Member" sortKey="cashier_name" sortConfig={sortConfig} onSort={handleSort} />
+                    <th className="py-3 px-3">Item & Pembayaran</th>
+                    <SortableTh label="Total" sortKey="grand_total" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="Status" sortKey="status" sortConfig={sortConfig} onSort={handleSort} />
+                    <th className="py-3 px-3 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {sortedSales.map((s) => (
+                    <tr key={s.id} className="hover:bg-[#F5F6FA]/60">
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <div className="font-mono font-semibold text-[#1c1c1e]">{s.receipt_no}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {new Date(s.sold_at).toLocaleString('id-ID', {
+                            dateStyle: 'short',
+                            timeStyle: 'short',
+                          })}
+                        </div>
                       </td>
-                      <td className="py-3 px-3 text-right text-slate-600">
-                        {formatRp(Number(row.gross_sales))}
+                      <td className="py-3 px-3">
+                        <div className="font-medium text-[#1c1c1e]">{s.cashier_name ?? 'Kasir'}</div>
+                        <div className="text-[11px] text-slate-400">{s.member?.name ?? 'Pelanggan Umum'}</div>
                       </td>
-                      <td className="py-3 px-3 text-right text-rose-500">
-                        -{formatRp(Number(row.discount_total))}
+                      <td className="py-3 px-3">
+                        <div className="text-slate-700">
+                          {s.items.map((it) => `${it.name_snapshot} (${Number(it.qty)})`).join(', ')}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {s.payments.map((p) => p.payment_method?.name ?? 'Bayar').join(' + ')}
+                        </div>
                       </td>
-                      <td className="py-3 px-3 text-right font-bold text-[#7c6fd6]">
-                        {formatRp(Number(row.grand_total))}
+                      <td className="py-3 px-3 text-right font-bold text-[#7c6fd6] whitespace-nowrap">
+                        {formatRp(Number(s.grand_total))}
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        {s.status === 'completed' ? (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-medium">
+                            Selesai
+                          </span>
+                        ) : (
+                          <span
+                            className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 text-[11px] font-medium"
+                            title={s.void_reason ?? ''}
+                          >
+                            Void
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              printThermalReceipt(
+                                s,
+                                s.outlet?.name ||
+                                  (user as { tenant?: { name?: string }; tenant_name?: string } | null)
+                                    ?.tenant?.name ||
+                                  'POS NERACA'
+                              )
+                            }
+                            className="w-8 h-8 rounded-xl bg-[#F5F6FA] hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+                            title="Cetak Ulang Struk 80mm"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                          </button>
+                          {s.status === 'completed' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openReturnModal(s)}
+                                className="w-8 h-8 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 flex items-center justify-center cursor-pointer"
+                                title="Retur Barang"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActionError(null);
+                                  setVoidTarget(s);
+                                  setVoidReason('');
+                                }}
+                                className="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center cursor-pointer"
+                                title="Void / Batalkan Transaksi"
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -606,7 +1132,280 @@ export function ReportPage() {
             )}
           </div>
         )}
+
+        {/* TAB 6: RIWAYAT SHIFT */}
+        {activeTab === 'shifts' && (
+          <div className="overflow-x-auto">
+            {loadingShifts ? (
+              <div className="flex items-center justify-center py-12 text-slate-400 text-sm gap-2">
+                <Loader2 className="w-4 h-4 animate-spin" /> Memuat riwayat shift...
+              </div>
+            ) : sortedShifts.length === 0 ? (
+              <div className="text-center py-12 text-slate-400 text-sm">
+                Belum ada riwayat shift pada periode ini.
+              </div>
+            ) : (
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wider text-slate-400">
+                    <SortableTh label="Waktu Buka / Tutup" sortKey="opened_at" sortConfig={sortConfig} onSort={handleSort} />
+                    <SortableTh label="Kasir" sortKey="opened_by_name" sortConfig={sortConfig} onSort={handleSort} />
+                    <SortableTh label="Kas Awal" sortKey="opening_cash" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="Ekspektasi" sortKey="expected_cash" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="Kas Fisik" sortKey="counted_cash" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="Selisih" sortKey="diff_cash" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    <SortableTh label="Status" sortKey="status" sortConfig={sortConfig} onSort={handleSort} />
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {sortedShifts.map((sh) => {
+                    const diff = sh.diff_cash ?? 0;
+                    return (
+                      <tr key={sh.id} className="hover:bg-[#F5F6FA]/60">
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <div className="font-semibold text-[#1c1c1e]">
+                            {new Date(sh.opened_at).toLocaleString('id-ID', {
+                              dateStyle: 'short',
+                              timeStyle: 'short',
+                            })}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            Tutup:{' '}
+                            {sh.closed_at
+                              ? new Date(sh.closed_at).toLocaleString('id-ID', {
+                                  dateStyle: 'short',
+                                  timeStyle: 'short',
+                                })
+                              : 'Masih buka'}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-medium text-[#1c1c1e]">{sh.opened_by_name}</div>
+                          <div className="text-[11px] text-slate-400">{sh.movements_count} mutasi kas</div>
+                        </td>
+                        <td className="py-3 px-3 text-right text-slate-600">{formatRp(sh.opening_cash)}</td>
+                        <td className="py-3 px-3 text-right font-medium text-[#1c1c1e]">{formatRp(sh.expected_cash)}</td>
+                        <td className="py-3 px-3 text-right font-semibold text-[#7c6fd6]">
+                          {sh.counted_cash !== null ? formatRp(sh.counted_cash) : '-'}
+                        </td>
+                        <td
+                          className={`py-3 px-3 text-right font-bold ${
+                            diff < 0 ? 'text-rose-600' : diff > 0 ? 'text-emerald-700' : 'text-slate-500'
+                          }`}
+                        >
+                          {sh.diff_cash !== null ? formatRp(diff) : '-'}
+                        </td>
+                        <td className="py-3 px-3">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                              sh.status === 'open'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {sh.status === 'open' ? 'Aktif' : 'Tutup'}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* MODAL VOID TRANSAKSI */}
+      {voidTarget && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-[28px] w-full max-w-md p-6 shadow-xl">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base font-semibold text-[#1c1c1e]">Void Transaksi</h3>
+              <button
+                type="button"
+                onClick={() => setVoidTarget(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500 mb-3">
+              Batalkan struk <b className="font-mono text-[#1c1c1e]">{voidTarget.receipt_no}</b>{' '}
+              senilai <b>{formatRp(Number(voidTarget.grand_total))}</b>? Stok dan kas akan
+              dikembalikan otomatis.
+            </p>
+            {actionError && (
+              <div className="mb-3 p-3 rounded-xl bg-rose-50 text-rose-600 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                {actionError}
+              </div>
+            )}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                voidMutation.mutate();
+              }}
+              className="space-y-3"
+            >
+              <input
+                type="text"
+                required
+                value={voidReason}
+                onChange={(e) => setVoidReason(e.target.value)}
+                placeholder="Alasan pembatalan (wajib)..."
+                className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] text-sm focus:outline-none focus:ring-2 focus:ring-rose-400"
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setVoidTarget(null)}
+                  className="px-4 h-10 rounded-xl bg-[#F5F6FA] text-xs font-medium cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={voidMutation.isPending}
+                  className="px-5 h-10 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium cursor-pointer"
+                >
+                  {voidMutation.isPending ? 'Memproses...' : 'Konfirmasi Void'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL RETUR BARANG */}
+      {returnTarget && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-[28px] w-full max-w-lg p-6 shadow-xl my-8">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base font-semibold text-[#1c1c1e]">
+                Retur Transaksi ({returnTarget.receipt_no})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReturnTarget(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {actionError && (
+              <div className="mb-3 p-3 rounded-xl bg-rose-50 text-rose-600 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                {actionError}
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                returnMutation.mutate();
+              }}
+              className="space-y-4"
+            >
+              <div className="space-y-2 max-h-56 overflow-y-auto">
+                {returnItems.map((it, idx) => (
+                  <div
+                    key={it.sale_item_id}
+                    className="flex items-center justify-between gap-3 bg-[#F5F6FA] p-3 rounded-2xl text-xs"
+                  >
+                    <div className="flex-1">
+                      <div className="font-semibold text-[#1c1c1e]">{it.name}</div>
+                      <div className="text-[11px] text-slate-400">
+                        Maks: {it.max_qty} · {formatRp(it.unit_price)}
+                      </div>
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      max={it.max_qty}
+                      step="any"
+                      value={it.qty}
+                      onChange={(e) =>
+                        setReturnItems((prev) =>
+                          prev.map((row, i) =>
+                            i === idx ? { ...row, qty: Number(e.target.value) || 0 } : row
+                          )
+                        )
+                      }
+                      className="w-20 h-9 px-2.5 rounded-xl bg-white text-center font-semibold"
+                    />
+                    <label className="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={it.restock}
+                        onChange={(e) =>
+                          setReturnItems((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, restock: e.target.checked } : row
+                            )
+                          )
+                        }
+                        className="rounded accent-[#1c1c1e]"
+                      />
+                      Restock
+                    </label>
+                  </div>
+                ))}
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">
+                  Metode Pengembalian Dana (Refund) *
+                </label>
+                <select
+                  required
+                  value={refundMethodId}
+                  onChange={(e) => setRefundMethodId(e.target.value)}
+                  className="w-full h-11 px-3 rounded-xl bg-[#F5F6FA] text-sm"
+                >
+                  {paymentMethods.map((pm) => (
+                    <option key={pm.id} value={pm.id}>
+                      {pm.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">
+                  Alasan Retur *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={returnReason}
+                  onChange={(e) => setReturnReason(e.target.value)}
+                  placeholder="Contoh: Barang rusak / salah beli"
+                  className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setReturnTarget(null)}
+                  className="px-4 h-10 rounded-xl bg-[#F5F6FA] text-xs font-medium cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={returnMutation.isPending}
+                  className="px-5 h-10 rounded-xl bg-[#1c1c1e] hover:bg-black text-white text-xs font-medium cursor-pointer"
+                >
+                  {returnMutation.isPending ? 'Memproses...' : 'Proses Retur'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
