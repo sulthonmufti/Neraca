@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -104,6 +104,16 @@ interface SalePayment {
   payment_method?: { id: number; name: string; type: string };
 }
 
+interface SaleCashMovement {
+  id: number;
+  shift_id: number;
+  sale_id: number | null;
+  type: 'sale_cash' | 'refund_cash' | 'cash_in' | 'cash_out' | 'topup_cash' | string;
+  amount: number;
+  reason: string | null;
+  created_at: string;
+}
+
 interface SaleRecord {
   id: number;
   receipt_no: string;
@@ -126,8 +136,22 @@ interface SaleRecord {
     receipt_header?: string | null;
     receipt_footer?: string | null;
   } | null;
+  shift_id?: number | null;
+  cash_movements?: SaleCashMovement[];
   items: SaleItem[];
   payments: SalePayment[];
+}
+
+interface SalesPaginatedResponse {
+  data: SaleRecord[];
+  meta: {
+    current_page: number;
+    last_page: number;
+    per_page: number;
+    total: number;
+    from: number;
+    to: number;
+  };
 }
 
 interface ShiftRecord {
@@ -157,6 +181,23 @@ const formatRp = (n: number) =>
     currency: 'IDR',
     maximumFractionDigits: 0,
   }).format(n);
+
+const cashMovementLabel = (type: string) => {
+  switch (type) {
+    case 'sale_cash':
+      return 'Kas Penjualan';
+    case 'refund_cash':
+      return 'Refund Kas';
+    case 'cash_in':
+      return 'Kas Masuk';
+    case 'cash_out':
+      return 'Kas Keluar';
+    case 'topup_cash':
+      return 'Topup Tunai';
+    default:
+      return type;
+  }
+};
 
 const toDateInput = (d: Date) => {
   const year = d.getFullYear();
@@ -211,23 +252,25 @@ function downloadCsv(filename: string, headers: string[], rows: (string | number
 function printThermalReceipt(sale: SaleRecord, outletName: string) {
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';
-  iframe.style.right = '0';
-  iframe.style.bottom = '0';
-  iframe.style.width = '0';
+  iframe.style.left = '-9999px';
+  iframe.style.top = '0';
+  iframe.style.width = '80mm';
   iframe.style.height = '0';
   iframe.style.border = '0';
   document.body.appendChild(iframe);
 
+  const totalQty = sale.items.reduce((sum, item) => sum + Number(item.qty), 0);
+
   const itemsHtml = sale.items
     .map(
       (it) => `
-      <tr>
-        <td colspan="2" style="padding-top:4px;font-weight:600;">${it.name_snapshot}</td>
-      </tr>
-      <tr>
-        <td style="font-size:11px;">${Number(it.qty)} x ${formatRp(Number(it.unit_price))}</td>
-        <td style="text-align:right;font-size:11px;">${formatRp(Number(it.line_total))}</td>
-      </tr>
+      <div style="margin-bottom:6px;">
+        <div style="font-weight:600;color:#1c1c1e;">${it.name_snapshot}</div>
+        <div style="display:flex;justify-content:space-between;color:#475569;">
+          <span>${Number(it.qty)} x ${formatRp(Number(it.unit_price))}</span>
+          <span style="font-weight:500;color:#1c1c1e;">${formatRp(Number(it.line_total))}</span>
+        </div>
+      </div>
     `
     )
     .join('');
@@ -235,10 +278,10 @@ function printThermalReceipt(sale: SaleRecord, outletName: string) {
   const paymentsHtml = sale.payments
     .map(
       (p) => `
-      <tr>
-        <td>${p.payment_method?.name ?? 'Bayar'}</td>
-        <td style="text-align:right;">${formatRp(Number(p.amount))}</td>
-      </tr>
+      <div style="display:flex;justify-content:space-between;">
+        <span>Bayar (${p.payment_method?.name ?? 'Bayar'})</span>
+        <span>${formatRp(Number(p.amount))}</span>
+      </div>
     `
     )
     .join('');
@@ -250,67 +293,100 @@ function printThermalReceipt(sale: SaleRecord, outletName: string) {
         <meta charset="utf-8" />
         <title>Struk ${sale.receipt_no}</title>
         <style>
-          @page { size: 80mm auto; margin: 0; }
-          body {
-            width: 72mm;
-            margin: 0 auto;
-            padding: 8px 4px;
-            font-family: 'Courier New', monospace;
-            font-size: 12px;
-            color: #000;
+          * { box-sizing: border-box; }
+          html, body {
+            width: 80mm;
+            margin: 0;
+            padding: 0;
+            background: #ffffff;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace;
+            font-size: 11px;
+            line-height: 1.5;
+            color: #1c1c1e;
           }
+          #receipt-print-area {
+            width: 80mm;
+            padding: 4mm 5mm;
+            background: #ffffff;
+          }
+          .dashed { border-bottom: 1px dashed #94a3b8; }
+          .row { display: flex; justify-content: space-between; }
           .center { text-align: center; }
-          .line { border-top: 1px dashed #000; margin: 6px 0; }
-          table { width: 100%; border-collapse: collapse; }
         </style>
       </head>
       <body>
-        <div class="center">
-          <div style="font-size:15px;font-weight:bold;">${outletName}</div>
-          <div style="font-size:11px;">CETAK ULANG STRUK</div>
+        <div id="receipt-print-area">
+          <div class="center dashed" style="padding-bottom:10px;">
+            <div style="font-weight:700;font-size:14px;text-transform:uppercase;letter-spacing:0.05em;">
+              ${outletName}
+            </div>
+            ${sale.outlet?.address ? `<div style="font-size:10px;color:#64748b;margin-top:2px;">${sale.outlet.address}</div>` : ''}
+            ${sale.outlet?.phone ? `<div style="font-size:10px;color:#64748b;">Telp: ${sale.outlet.phone}</div>` : ''}
+            ${sale.outlet?.receipt_header ? `<div style="font-size:10px;color:#475569;margin-top:4px;white-space:pre-line;">${sale.outlet.receipt_header}</div>` : ''}
+            <div style="font-size:10px;font-weight:600;color:#475569;margin-top:4px;">CETAK ULANG STRUK</div>
+          </div>
+
+          <div class="dashed" style="padding:8px 0;font-size:10px;">
+            <div class="row"><span style="color:#64748b;">No. Struk</span><span style="font-weight:600;">${sale.receipt_no}</span></div>
+            <div class="row">
+              <span style="color:#64748b;">Tanggal</span>
+              <span>${new Date(sale.sold_at).toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+            </div>
+            <div class="row"><span style="color:#64748b;">Kasir</span><span>${sale.cashier_name ?? 'Kasir'}</span></div>
+            ${sale.member ? `<div class="row"><span style="color:#64748b;">Member</span><span>${sale.member.name}</span></div>` : ''}
+            ${sale.status === 'voided' ? `<div style="font-weight:700;margin-top:4px;">STATUS: VOID / DIBATALKAN</div>` : ''}
+          </div>
+
+          <div class="dashed" style="padding:8px 0;">
+            ${itemsHtml}
+          </div>
+
+          <div class="dashed" style="padding:8px 0;">
+            <div class="row" style="color:#475569;"><span>Subtotal (${totalQty} item)</span><span>${formatRp(Number(sale.subtotal))}</span></div>
+            ${Number(sale.discount_total) > 0 ? `<div class="row"><span>Diskon</span><span>-${formatRp(Number(sale.discount_total))}</span></div>` : ''}
+            ${Number(sale.tax_total) > 0 ? `<div class="row"><span>Pajak</span><span>${formatRp(Number(sale.tax_total))}</span></div>` : ''}
+            <div class="row" style="font-weight:700;font-size:12px;padding-top:6px;margin-top:4px;border-top:1px dashed #cbd5e1;">
+              <span>TOTAL</span>
+              <span>${formatRp(Number(sale.grand_total))}</span>
+            </div>
+            <div style="padding-top:4px;">
+              ${paymentsHtml}
+              <div class="row" style="font-weight:700;"><span>Kembalian</span><span>${formatRp(Number(sale.change_total))}</span></div>
+            </div>
+          </div>
+
+          <div class="center" style="padding-top:10px;">
+            <div style="font-weight:600;font-size:11px;white-space:pre-line;">
+              ${sale.outlet?.receipt_footer || 'Terima kasih atas kunjungan Anda!'}
+            </div>
+            <div style="font-size:9px;color:#94a3b8;padding-top:6px;">
+              --- Powered by Neraca POS ---
+            </div>
+          </div>
         </div>
-        <div class="line"></div>
-        <div style="font-size:11px;">
-          <div>No: ${sale.receipt_no}</div>
-          <div>Tgl: ${new Date(sale.sold_at).toLocaleString('id-ID')}</div>
-          <div>Kasir: ${sale.cashier_name ?? 'Kasir'}</div>
-          ${sale.member ? `<div>Member: ${sale.member.name}</div>` : ''}
-          ${sale.status === 'voided' ? `<div style="font-weight:bold;">STATUS: VOID / DIBATALKAN</div>` : ''}
-        </div>
-        <div class="line"></div>
-        <table>${itemsHtml}</table>
-        <div class="line"></div>
-        <table>
-          <tr><td>Subtotal</td><td style="text-align:right;">${formatRp(Number(sale.subtotal))}</td></tr>
-          ${Number(sale.discount_total) > 0 ? `<tr><td>Diskon</td><td style="text-align:right;">-${formatRp(Number(sale.discount_total))}</td></tr>` : ''}
-          ${Number(sale.tax_total) > 0 ? `<tr><td>Pajak</td><td style="text-align:right;">${formatRp(Number(sale.tax_total))}</td></tr>` : ''}
-          <tr style="font-weight:bold;font-size:13px;">
-            <td style="padding-top:4px;">TOTAL</td>
-            <td style="text-align:right;padding-top:4px;">${formatRp(Number(sale.grand_total))}</td>
-          </tr>
-        </table>
-        <div class="line"></div>
-        <table>
-          ${paymentsHtml}
-          <tr><td>Kembali</td><td style="text-align:right;">${formatRp(Number(sale.change_total))}</td></tr>
-        </table>
-        <div class="line"></div>
-        <div class="center" style="font-size:11px;margin-top:6px;">Terima kasih atas kunjungan Anda</div>
       </body>
     </html>
   `;
 
   const doc = iframe.contentWindow?.document;
-  if (doc) {
-    doc.open();
-    doc.write(html);
-    doc.close();
-    setTimeout(() => {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-      setTimeout(() => document.body.removeChild(iframe), 1000);
-    }, 250);
-  }
+  if (!doc) return;
+
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  setTimeout(() => {
+    const printEl = doc.getElementById('receipt-print-area');
+    const heightMm = Math.max(90, Math.ceil((printEl?.scrollHeight || 300) * 0.264583) + 16);
+
+    const pageStyle = doc.createElement('style');
+    pageStyle.textContent = `@page { size: 80mm ${heightMm}mm; margin: 0; }`;
+    doc.head.appendChild(pageStyle);
+
+    iframe.contentWindow?.focus();
+    iframe.contentWindow?.print();
+    setTimeout(() => document.body.removeChild(iframe), 1000);
+  }, 200);
 }
 
 function SortableTh({
@@ -355,6 +431,87 @@ function SortableTh({
   );
 }
 
+function paginateRows<T>(rows: T[], page: number, pageSize: number) {
+  const totalItems = rows.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const startIdx = (safePage - 1) * pageSize;
+  const pagedRows = rows.slice(startIdx, startIdx + pageSize);
+
+  return {
+    pagedRows,
+    totalItems,
+    totalPages,
+    currentPage: safePage,
+    startItem: totalItems === 0 ? 0 : startIdx + 1,
+    endItem: Math.min(startIdx + pageSize, totalItems),
+  };
+}
+
+function TablePagination({
+  currentPage,
+  totalPages,
+  totalItems,
+  startItem,
+  endItem,
+  pageSize,
+  onPageChange,
+  onPageSizeChange,
+}: {
+  currentPage: number;
+  totalPages: number;
+  totalItems: number;
+  startItem: number;
+  endItem: number;
+  pageSize: number;
+  onPageChange: (page: number) => void;
+  onPageSizeChange: (size: number) => void;
+}) {
+  if (totalItems === 0) return null;
+
+  return (
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 mt-2 border-t border-slate-100 text-xs text-slate-500">
+      <div className="flex items-center gap-3">
+        <span>
+          Menampilkan <b className="text-[#1c1c1e]">{startItem}–{endItem}</b> dari{' '}
+          <b className="text-[#1c1c1e]">{totalItems}</b> data
+        </span>
+        <select
+          value={pageSize}
+          onChange={(e) => onPageSizeChange(Number(e.target.value))}
+          className="h-8 px-2 rounded-lg bg-[#F5F6FA] text-[#1c1c1e] font-medium focus:outline-none cursor-pointer"
+        >
+          <option value={10}>10 / hal</option>
+          <option value={25}>25 / hal</option>
+          <option value={50}>50 / hal</option>
+        </select>
+      </div>
+
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          disabled={currentPage <= 1}
+          onClick={() => onPageChange(currentPage - 1)}
+          className="px-3 h-8 rounded-lg bg-[#F5F6FA] hover:bg-slate-200 text-[#1c1c1e] font-medium disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+        >
+          Sebelumnya
+        </button>
+        <span className="px-2.5 text-slate-600 font-medium">
+          Hal {currentPage} / {totalPages}
+        </span>
+        <button
+          type="button"
+          disabled={currentPage >= totalPages}
+          onClick={() => onPageChange(currentPage + 1)}
+          className="px-3 h-8 rounded-lg bg-[#F5F6FA] hover:bg-slate-200 text-[#1c1c1e] font-medium disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+        >
+          Berikutnya
+        </button>
+      </div>
+    </div>
+  );
+}
+
 type ReportTab = 'daily' | 'product' | 'payment' | 'cashier' | 'transactions' | 'shifts';
 
 export function ReportPage() {
@@ -367,7 +524,19 @@ export function ReportPage() {
   const [endDate, setEndDate] = useState(today);
   const [activeTab, setActiveTab] = useState<ReportTab>('daily');
   const [sortConfig, setSortConfig] = useState<SortConfig>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [txSearch, setTxSearch] = useState('');
+  const [debouncedTxSearch, setDebouncedTxSearch] = useState('');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedTxSearch(txSearch.trim());
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [txSearch]);
+
+  const [exportingCsv, setExportingCsv] = useState(false);
 
   // Modal Void
   const [voidTarget, setVoidTarget] = useState<SaleRecord | null>(null);
@@ -385,9 +554,11 @@ export function ReportPage() {
   const handleTabChange = (tab: ReportTab) => {
     setActiveTab(tab);
     setSortConfig(null);
+    setCurrentPage(1);
   };
 
   const handleSort = (key: string) => {
+    setCurrentPage(1);
     setSortConfig((prev) => {
       if (prev?.key === key) {
         return { key, dir: prev.dir === 'desc' ? 'asc' : 'desc' };
@@ -409,6 +580,7 @@ export function ReportPage() {
       setStartDate(toDateInput(start));
       setEndDate(end);
     }
+    setCurrentPage(1);
   };
 
   const queryParams = {
@@ -453,16 +625,43 @@ export function ReportPage() {
     },
   });
 
-  const { data: salesRows = [], isLoading: loadingSales } = useQuery<SaleRecord[]>({
-    queryKey: ['report-sales-history', queryParams, txSearch],
+  const { data: salesResponse, isLoading: loadingSales } = useQuery<SalesPaginatedResponse>({
+    queryKey: [
+      'report-sales-history',
+      queryParams,
+      debouncedTxSearch,
+      currentPage,
+      pageSize,
+      sortConfig?.key,
+      sortConfig?.dir,
+    ],
     enabled: activeTab === 'transactions',
     queryFn: async () => {
       const res = await api.get('/sales', {
-        params: { ...queryParams, search: txSearch.trim() || undefined },
+        params: {
+          ...queryParams,
+          search: debouncedTxSearch || undefined,
+          page: currentPage,
+          per_page: pageSize,
+          sort_by: sortConfig?.key || undefined,
+          sort_dir: sortConfig?.dir || undefined,
+        },
       });
-      return res.data?.data ?? [];
+      return {
+        data: res.data?.data ?? [],
+        meta: res.data?.meta ?? {
+          current_page: 1,
+          last_page: 1,
+          per_page: pageSize,
+          total: 0,
+          from: 0,
+          to: 0,
+        },
+      };
     },
   });
+
+  const salesRows = salesResponse?.data ?? [];
 
   const { data: shiftRows = [], isLoading: loadingShifts } = useQuery<ShiftRecord[]>({
     queryKey: ['report-shifts-history', queryParams],
@@ -555,8 +754,34 @@ export function ReportPage() {
   const sortedProducts = useMemo(() => sortRows(productRows, sortConfig), [productRows, sortConfig]);
   const sortedPayments = useMemo(() => sortRows(paymentRows, sortConfig), [paymentRows, sortConfig]);
   const sortedCashiers = useMemo(() => sortRows(cashierRows, sortConfig), [cashierRows, sortConfig]);
-  const sortedSales = useMemo(() => sortRows(salesRows, sortConfig), [salesRows, sortConfig]);
   const sortedShifts = useMemo(() => sortRows(shiftRows, sortConfig), [shiftRows, sortConfig]);
+
+  const dailyPage = useMemo(() => paginateRows(sortedDaily, currentPage, pageSize), [sortedDaily, currentPage, pageSize]);
+  const productPage = useMemo(() => paginateRows(sortedProducts, currentPage, pageSize), [sortedProducts, currentPage, pageSize]);
+  const paymentPage = useMemo(() => paginateRows(sortedPayments, currentPage, pageSize), [sortedPayments, currentPage, pageSize]);
+  const cashierPage = useMemo(() => paginateRows(sortedCashiers, currentPage, pageSize), [sortedCashiers, currentPage, pageSize]);
+  const salesPage = {
+    pagedRows: salesRows,
+    currentPage: salesResponse?.meta.current_page ?? currentPage,
+    totalPages: salesResponse?.meta.last_page ?? 1,
+    totalItems: salesResponse?.meta.total ?? 0,
+    startItem: salesResponse?.meta.from ?? 0,
+    endItem: salesResponse?.meta.to ?? 0,
+  };
+  const shiftPage = useMemo(() => paginateRows(sortedShifts, currentPage, pageSize), [sortedShifts, currentPage, pageSize]);
+
+  const activePagination =
+    activeTab === 'daily'
+      ? dailyPage
+      : activeTab === 'product'
+      ? productPage
+      : activeTab === 'payment'
+      ? paymentPage
+      : activeTab === 'cashier'
+      ? cashierPage
+      : activeTab === 'transactions'
+      ? salesPage
+      : shiftPage;
 
   const marginPercent =
     summary && summary.net_sales > 0
@@ -564,8 +789,34 @@ export function ReportPage() {
       : '0.0';
 
   // Export CSV sesuai tab aktif
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     const suffix = `${startDate}_sd_${endDate}.csv`;
+    if (activeTab === 'transactions') {
+      try {
+        setExportingCsv(true);
+        const res = await api.get('/sales/export', {
+          params: {
+            ...queryParams,
+            search: debouncedTxSearch || undefined,
+            sort_by: sortConfig?.key || undefined,
+            sort_dir: sortConfig?.dir || undefined,
+          },
+          responseType: 'blob',
+        });
+        const url = URL.createObjectURL(new Blob([res.data], { type: 'text/csv;charset=utf-8;' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `riwayat_transaksi_${suffix}`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      } finally {
+        setExportingCsv(false);
+      }
+      return;
+    }
+
     if (activeTab === 'daily') {
       downloadCsv(
         `laporan_harian_${suffix}`,
@@ -617,19 +868,6 @@ export function ReportPage() {
           r.grand_total,
         ])
       );
-    } else if (activeTab === 'transactions') {
-      downloadCsv(
-        `riwayat_transaksi_${suffix}`,
-        ['No. Struk', 'Waktu', 'Kasir', 'Member', 'Status', 'Total'],
-        sortedSales.map((s) => [
-          s.receipt_no,
-          new Date(s.sold_at).toLocaleString('id-ID'),
-          s.cashier_name ?? 'Kasir',
-          s.member?.name ?? 'Umum',
-          s.status,
-          s.grand_total,
-        ])
-      );
     } else if (activeTab === 'shifts') {
       downloadCsv(
         `riwayat_shift_${suffix}`,
@@ -666,14 +904,20 @@ export function ReportPage() {
             <input
               type="date"
               value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
+              onChange={(e) => {
+                setStartDate(e.target.value);
+                setCurrentPage(1);
+              }}
               className="bg-transparent text-[#1c1c1e] font-medium focus:outline-none"
             />
             <span className="text-slate-400">—</span>
             <input
               type="date"
               value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
+              onChange={(e) => {
+                setEndDate(e.target.value);
+                setCurrentPage(1);
+              }}
               className="bg-transparent text-[#1c1c1e] font-medium focus:outline-none"
             />
           </div>
@@ -705,10 +949,15 @@ export function ReportPage() {
           <button
             type="button"
             onClick={handleExportCsv}
-            className="h-10 px-4 rounded-xl bg-[#1c1c1e] hover:bg-black text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+            disabled={exportingCsv}
+            className="h-10 px-4 rounded-xl bg-[#1c1c1e] hover:bg-black text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            <Download className="w-3.5 h-3.5" />
-            Export CSV
+            {exportingCsv ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            {exportingCsv ? 'Mengunduh...' : 'Export CSV'}
           </button>
         </div>
       </div>
@@ -844,13 +1093,16 @@ export function ReportPage() {
           </div>
 
           {activeTab === 'transactions' && (
-            <div className="relative w-full sm:w-64">
+            <div className="relative w-full sm:w-72">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={txSearch}
-                onChange={(e) => setTxSearch(e.target.value)}
-                placeholder="Cari no. struk..."
+                onChange={(e) => {
+                  setTxSearch(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Cari no. struk, kasir, member, produk..."
                 className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#F5F6FA] text-xs focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
               />
             </div>
@@ -881,7 +1133,7 @@ export function ReportPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {sortedDaily.map((row) => (
+                  {dailyPage.pagedRows.map((row) => (
                     <tr key={row.sale_date} className="hover:bg-[#F5F6FA]/60">
                       <td className="py-3 px-3 font-semibold text-[#1c1c1e]">{row.sale_date}</td>
                       <td className="py-3 px-3 text-right text-slate-600">{Number(row.transactions_count)}</td>
@@ -920,7 +1172,7 @@ export function ReportPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {sortedProducts.map((row) => (
+                  {productPage.pagedRows.map((row) => (
                     <tr key={`${row.variant_id}-${row.sku}-${row.product_name}`} className="hover:bg-[#F5F6FA]/60">
                       <td className="py-3 px-3">
                         <div className="font-semibold text-[#1c1c1e]">{row.product_name}</div>
@@ -961,7 +1213,7 @@ export function ReportPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {sortedPayments.map((row) => (
+                  {paymentPage.pagedRows.map((row) => (
                     <tr key={row.payment_method_id} className="hover:bg-[#F5F6FA]/60">
                       <td className="py-3 px-3 font-semibold text-[#1c1c1e]">{row.name}</td>
                       <td className="py-3 px-3 uppercase text-[11px] font-mono text-slate-400">{row.type}</td>
@@ -999,7 +1251,7 @@ export function ReportPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {sortedCashiers.map((row) => (
+                  {cashierPage.pagedRows.map((row) => (
                     <tr key={row.cashier_id} className="hover:bg-[#F5F6FA]/60">
                       <td className="py-3 px-3">
                         <div className="font-semibold text-[#1c1c1e]">{row.cashier_name}</div>
@@ -1024,7 +1276,7 @@ export function ReportPage() {
               <div className="flex items-center justify-center py-12 text-slate-400 text-sm gap-2">
                 <Loader2 className="w-4 h-4 animate-spin" /> Memuat riwayat transaksi...
               </div>
-            ) : sortedSales.length === 0 ? (
+            ) : salesRows.length === 0 ? (
               <div className="text-center py-12 text-slate-400 text-sm">
                 Belum ada transaksi pada periode ini.
               </div>
@@ -1035,13 +1287,14 @@ export function ReportPage() {
                     <SortableTh label="No. Struk & Waktu" sortKey="sold_at" sortConfig={sortConfig} onSort={handleSort} />
                     <SortableTh label="Kasir & Member" sortKey="cashier_name" sortConfig={sortConfig} onSort={handleSort} />
                     <th className="py-3 px-3">Item & Pembayaran</th>
+                    <th className="py-3 px-3">Mutasi Kas</th>
                     <SortableTh label="Total" sortKey="grand_total" sortConfig={sortConfig} onSort={handleSort} align="right" />
                     <SortableTh label="Status" sortKey="status" sortConfig={sortConfig} onSort={handleSort} />
                     <th className="py-3 px-3 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {sortedSales.map((s) => (
+                  {salesPage.pagedRows.map((s) => (
                     <tr key={s.id} className="hover:bg-[#F5F6FA]/60">
                       <td className="py-3 px-3 whitespace-nowrap">
                         <div className="font-mono font-semibold text-[#1c1c1e]">{s.receipt_no}</div>
@@ -1063,6 +1316,57 @@ export function ReportPage() {
                         <div className="text-[11px] text-slate-400">
                           {s.payments.map((p) => p.payment_method?.name ?? 'Bayar').join(' + ')}
                         </div>
+                      </td>
+                      <td className="py-3 px-3">
+                        {s.cash_movements && s.cash_movements.length > 0 ? (
+                          <div className="space-y-1">
+                            {s.cash_movements.map((cm) => {
+                              const amt = Number(cm.amount);
+                              return (
+                                <div key={cm.id} className="leading-tight">
+                                  <div className="flex items-center gap-1.5 whitespace-nowrap">
+                                    <span
+                                      className={`font-semibold ${
+                                        amt >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                                      }`}
+                                    >
+                                      {amt >= 0 ? `+${formatRp(amt)}` : formatRp(amt)}
+                                    </span>
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#F5F6FA] text-slate-600">
+                                      {cashMovementLabel(cm.type)}
+                                    </span>
+                                  </div>
+                                  <div
+                                    className="text-[11px] text-slate-400 max-w-[220px] truncate"
+                                    title={cm.reason || ''}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => handleTabChange('shifts')}
+                                      className="text-[#7c6fd6] hover:underline font-medium cursor-pointer"
+                                    >
+                                      Shift #{cm.shift_id}
+                                    </button>
+                                    {cm.reason ? ` · ${cm.reason}` : ''}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="text-[11px] text-slate-400 leading-tight">
+                            <div>Non-tunai</div>
+                            {s.shift_id && (
+                              <button
+                                type="button"
+                                onClick={() => handleTabChange('shifts')}
+                                className="text-[#7c6fd6] hover:underline font-medium cursor-pointer"
+                              >
+                                Shift #{s.shift_id}
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-right font-bold text-[#7c6fd6] whitespace-nowrap">
                         {formatRp(Number(s.grand_total))}
@@ -1158,7 +1462,7 @@ export function ReportPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {sortedShifts.map((sh) => {
+                  {shiftPage.pagedRows.map((sh) => {
                     const diff = sh.diff_cash ?? 0;
                     return (
                       <tr key={sh.id} className="hover:bg-[#F5F6FA]/60">
@@ -1214,6 +1518,20 @@ export function ReportPage() {
             )}
           </div>
         )}
+
+        <TablePagination
+          currentPage={activePagination.currentPage}
+          totalPages={activePagination.totalPages}
+          totalItems={activePagination.totalItems}
+          startItem={activePagination.startItem}
+          endItem={activePagination.endItem}
+          pageSize={pageSize}
+          onPageChange={setCurrentPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setCurrentPage(1);
+          }}
+        />
       </div>
 
       {/* MODAL VOID TRANSAKSI */}

@@ -15,6 +15,8 @@ use Illuminate\Support\Facades\Validator;
 use App\Modules\Member\Models\Member;
 use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use App\Modules\Cash\Models\CashMovement;
 
 class SaleController extends Controller
 {
@@ -35,7 +37,7 @@ class SaleController extends Controller
         $this->payHoldSaleService = $payHoldSaleService;
     }
 
-    public function index(Request $request): JsonResponse
+    protected function buildHistoryQuery(Request $request)
     {
         $tenantId = $request->user()->tenant_id;
         $outletId = $request->query('outlet_id');
@@ -52,27 +54,127 @@ class SaleController extends Controller
             ? Carbon::parse($endDate, 'Asia/Jakarta')->endOfDay()
             : Carbon::now('Asia/Jakarta')->endOfDay();
 
-        $sales = Sale::with(['items', 'payments.paymentMethod', 'member'])
-            ->where('tenant_id', $tenantId)
-            ->whereIn('status', ['completed', 'voided'])
-            ->whereBetween('sold_at', [$start, $end])
-            ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId))
-            ->when($status, fn ($q) => $q->where('status', $status))
-            ->when($search !== '', fn ($q) => $q->where('receipt_no', 'ilike', "%{$search}%"))
-            ->orderByDesc('sold_at')
-            ->get();
+        $allowedSorts = [
+            'sold_at' => 'sales.sold_at',
+            'receipt_no' => 'sales.receipt_no',
+            'grand_total' => 'sales.grand_total',
+            'status' => 'sales.status',
+            'cashier_name' => 'users.name',
+        ];
+        $sortBy = $allowedSorts[$request->query('sort_by')] ?? 'sales.sold_at';
+        $sortDir = strtolower((string) $request->query('sort_dir', 'desc')) === 'asc' ? 'asc' : 'desc';
 
-        // Lampirkan nama kasir secara aman tanpa bergantung pada relasi tambahan
-        $cashierIds = $sales->pluck('cashier_id')->filter()->unique()->all();
-        $cashiers = User::whereIn('id', $cashierIds)->pluck('name', 'id');
+        return Sale::query()
+            ->select('sales.*', 'users.name as cashier_name', 'members.name as member_name')
+            ->leftJoin('users', 'users.id', '=', 'sales.cashier_id')
+            ->leftJoin('members', 'members.id', '=', 'sales.member_id')
+            ->where('sales.tenant_id', $tenantId)
+            ->whereIn('sales.status', ['completed', 'voided'])
+            ->whereBetween('sales.sold_at', [$start, $end])
+            ->when($outletId, fn ($q) => $q->where('sales.outlet_id', $outletId))
+            ->when($status, fn ($q) => $q->where('sales.status', $status))
+            ->when($search !== '', function ($q) use ($search) {
+                $q->where(function ($sub) use ($search) {
+                    $sub->where('sales.receipt_no', 'ilike', "%{$search}%")
+                        ->orWhere('users.name', 'ilike', "%{$search}%")
+                        ->orWhere('members.name', 'ilike', "%{$search}%")
+                        ->orWhereHas('items', function ($itemQ) use ($search) {
+                            $itemQ->where('name_snapshot', 'ilike', "%{$search}%")
+                                ->orWhere('sku_snapshot', 'ilike', "%{$search}%");
+                        });
+                });
+            })
+            ->orderBy($sortBy, $sortDir)
+            ->orderByDesc('sales.id');
+    }
 
-        $sales->each(function ($sale) use ($cashiers) {
-            $sale->cashier_name = $cashiers[$sale->cashier_id] ?? 'Kasir';
+    public function index(Request $request): JsonResponse
+    {
+        $perPage = (int) $request->query('per_page', 10);
+        $perPage = max(1, min($perPage, 100));
+
+        $relations = ['items', 'payments.paymentMethod', 'member'];
+        if (method_exists(Sale::class, 'outlet')) {
+            $relations[] = 'outlet';
+        }
+
+        $paginator = $this->buildHistoryQuery($request)
+            ->with($relations)
+            ->paginate($perPage);
+
+        $items = collect($paginator->items());
+        $saleIds = $items->pluck('id')->all();
+
+        $cashMovementsBySale = CashMovement::whereIn('sale_id', $saleIds)
+            ->orderBy('id')
+            ->get(['id', 'shift_id', 'sale_id', 'type', 'amount', 'reason', 'created_at'])
+            ->groupBy('sale_id');
+
+        $items->each(function ($sale) use ($cashMovementsBySale) {
+            $sale->setAttribute(
+                'cash_movements',
+                $cashMovementsBySale->get($sale->id, collect())->values()
+            );
         });
 
         return response()->json([
             'success' => true,
-            'data' => $sales,
+            'data' => $items->values()->all(),
+            'meta' => [
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+                'from' => $paginator->firstItem() ?? 0,
+                'to' => $paginator->lastItem() ?? 0,
+            ],
+        ]);
+    }
+
+    public function exportCsv(Request $request): StreamedResponse
+    {
+        $startDate = $request->query('start_date', Carbon::now('Asia/Jakarta')->toDateString());
+        $endDate = $request->query('end_date', Carbon::now('Asia/Jakarta')->toDateString());
+        $filename = "riwayat_transaksi_{$startDate}_sd_{$endDate}.csv";
+
+        $query = $this->buildHistoryQuery($request)
+            ->leftJoin('members', 'members.id', '=', 'sales.member_id')
+            ->addSelect('members.name as member_name');
+
+        return response()->streamDownload(function () use ($query) {
+            $handle = fopen('php://output', 'w');
+            // UTF-8 BOM agar terbuka rapi di Microsoft Excel
+            fwrite($handle, "\xEF\xBB\xBF");
+
+            fputcsv($handle, [
+                'No. Struk',
+                'Waktu (WIB)',
+                'Kasir',
+                'Member',
+                'Status',
+                'Subtotal',
+                'Diskon',
+                'Pajak',
+                'Total',
+            ]);
+
+            foreach ($query->cursor() as $sale) {
+                fputcsv($handle, [
+                    $sale->receipt_no,
+                    Carbon::parse($sale->sold_at)->timezone('Asia/Jakarta')->format('d/m/Y H:i'),
+                    $sale->cashier_name ?? 'Kasir',
+                    $sale->member_name ?? 'Umum',
+                    $sale->status,
+                    (int) $sale->subtotal,
+                    (int) $sale->discount_total,
+                    (int) $sale->tax_total,
+                    (int) $sale->grand_total,
+                ]);
+            }
+
+            fclose($handle);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
         ]);
     }
 
