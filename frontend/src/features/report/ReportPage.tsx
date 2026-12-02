@@ -390,6 +390,87 @@ function SortableTh({
   );
 }
 
+function paginateRows<T>(rows: T[], page: number, pageSize: number) {
+  const totalItems = rows.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const startIdx = (safePage - 1) * pageSize;
+  const pagedRows = rows.slice(startIdx, startIdx + pageSize);
+
+  return {
+    pagedRows,
+    totalItems,
+    totalPages,
+    currentPage: safePage,
+    startItem: totalItems === 0 ? 0 : startIdx + 1,
+    endItem: Math.min(startIdx + pageSize, totalItems),
+  };
+}
+
+function TablePagination({
+  currentPage,
+  totalPages,
+  totalItems,
+  startItem,
+  endItem,
+  pageSize,
+  onPageChange,
+  onPageSizeChange,
+}: {
+  currentPage: number;
+  totalPages: number;
+  totalItems: number;
+  startItem: number;
+  endItem: number;
+  pageSize: number;
+  onPageChange: (page: number) => void;
+  onPageSizeChange: (size: number) => void;
+}) {
+  if (totalItems === 0) return null;
+
+  return (
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 mt-2 border-t border-slate-100 text-xs text-slate-500">
+      <div className="flex items-center gap-3">
+        <span>
+          Menampilkan <b className="text-[#1c1c1e]">{startItem}–{endItem}</b> dari{' '}
+          <b className="text-[#1c1c1e]">{totalItems}</b> data
+        </span>
+        <select
+          value={pageSize}
+          onChange={(e) => onPageSizeChange(Number(e.target.value))}
+          className="h-8 px-2 rounded-lg bg-[#F5F6FA] text-[#1c1c1e] font-medium focus:outline-none cursor-pointer"
+        >
+          <option value={10}>10 / hal</option>
+          <option value={25}>25 / hal</option>
+          <option value={50}>50 / hal</option>
+        </select>
+      </div>
+
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          disabled={currentPage <= 1}
+          onClick={() => onPageChange(currentPage - 1)}
+          className="px-3 h-8 rounded-lg bg-[#F5F6FA] hover:bg-slate-200 text-[#1c1c1e] font-medium disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+        >
+          Sebelumnya
+        </button>
+        <span className="px-2.5 text-slate-600 font-medium">
+          Hal {currentPage} / {totalPages}
+        </span>
+        <button
+          type="button"
+          disabled={currentPage >= totalPages}
+          onClick={() => onPageChange(currentPage + 1)}
+          className="px-3 h-8 rounded-lg bg-[#F5F6FA] hover:bg-slate-200 text-[#1c1c1e] font-medium disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+        >
+          Berikutnya
+        </button>
+      </div>
+    </div>
+  );
+}
+
 type ReportTab = 'daily' | 'product' | 'payment' | 'cashier' | 'transactions' | 'shifts';
 
 export function ReportPage() {
@@ -402,6 +483,8 @@ export function ReportPage() {
   const [endDate, setEndDate] = useState(today);
   const [activeTab, setActiveTab] = useState<ReportTab>('daily');
   const [sortConfig, setSortConfig] = useState<SortConfig>(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [txSearch, setTxSearch] = useState('');
 
   // Modal Void
@@ -592,6 +675,26 @@ export function ReportPage() {
   const sortedCashiers = useMemo(() => sortRows(cashierRows, sortConfig), [cashierRows, sortConfig]);
   const sortedSales = useMemo(() => sortRows(salesRows, sortConfig), [salesRows, sortConfig]);
   const sortedShifts = useMemo(() => sortRows(shiftRows, sortConfig), [shiftRows, sortConfig]);
+
+  const dailyPage = useMemo(() => paginateRows(sortedDaily, currentPage, pageSize), [sortedDaily, currentPage, pageSize]);
+  const productPage = useMemo(() => paginateRows(sortedProducts, currentPage, pageSize), [sortedProducts, currentPage, pageSize]);
+  const paymentPage = useMemo(() => paginateRows(sortedPayments, currentPage, pageSize), [sortedPayments, currentPage, pageSize]);
+  const cashierPage = useMemo(() => paginateRows(sortedCashiers, currentPage, pageSize), [sortedCashiers, currentPage, pageSize]);
+  const salesPage = useMemo(() => paginateRows(sortedSales, currentPage, pageSize), [sortedSales, currentPage, pageSize]);
+  const shiftPage = useMemo(() => paginateRows(sortedShifts, currentPage, pageSize), [sortedShifts, currentPage, pageSize]);
+
+  const activePagination =
+    activeTab === 'daily'
+      ? dailyPage
+      : activeTab === 'product'
+      ? productPage
+      : activeTab === 'payment'
+      ? paymentPage
+      : activeTab === 'cashier'
+      ? cashierPage
+      : activeTab === 'transactions'
+      ? salesPage
+      : shiftPage;
 
   const marginPercent =
     summary && summary.net_sales > 0
@@ -916,7 +1019,7 @@ export function ReportPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {sortedDaily.map((row) => (
+                  {dailyPage.pagedRows.map((row) => (
                     <tr key={row.sale_date} className="hover:bg-[#F5F6FA]/60">
                       <td className="py-3 px-3 font-semibold text-[#1c1c1e]">{row.sale_date}</td>
                       <td className="py-3 px-3 text-right text-slate-600">{Number(row.transactions_count)}</td>
@@ -955,7 +1058,7 @@ export function ReportPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {sortedProducts.map((row) => (
+                  {productPage.pagedRows.map((row) => (
                     <tr key={`${row.variant_id}-${row.sku}-${row.product_name}`} className="hover:bg-[#F5F6FA]/60">
                       <td className="py-3 px-3">
                         <div className="font-semibold text-[#1c1c1e]">{row.product_name}</div>
@@ -996,7 +1099,7 @@ export function ReportPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {sortedPayments.map((row) => (
+                  {paymentPage.pagedRows.map((row) => (
                     <tr key={row.payment_method_id} className="hover:bg-[#F5F6FA]/60">
                       <td className="py-3 px-3 font-semibold text-[#1c1c1e]">{row.name}</td>
                       <td className="py-3 px-3 uppercase text-[11px] font-mono text-slate-400">{row.type}</td>
@@ -1034,7 +1137,7 @@ export function ReportPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {sortedCashiers.map((row) => (
+                  {cashierPage.pagedRows.map((row) => (
                     <tr key={row.cashier_id} className="hover:bg-[#F5F6FA]/60">
                       <td className="py-3 px-3">
                         <div className="font-semibold text-[#1c1c1e]">{row.cashier_name}</div>
@@ -1076,7 +1179,7 @@ export function ReportPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {sortedSales.map((s) => (
+                  {salesPage.pagedRows.map((s) => (
                     <tr key={s.id} className="hover:bg-[#F5F6FA]/60">
                       <td className="py-3 px-3 whitespace-nowrap">
                         <div className="font-mono font-semibold text-[#1c1c1e]">{s.receipt_no}</div>
@@ -1193,7 +1296,7 @@ export function ReportPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {sortedShifts.map((sh) => {
+                  {shiftPage.pagedRows.map((sh) => {
                     const diff = sh.diff_cash ?? 0;
                     return (
                       <tr key={sh.id} className="hover:bg-[#F5F6FA]/60">
@@ -1249,6 +1352,20 @@ export function ReportPage() {
             )}
           </div>
         )}
+
+        <TablePagination
+          currentPage={activePagination.currentPage}
+          totalPages={activePagination.totalPages}
+          totalItems={activePagination.totalItems}
+          startItem={activePagination.startItem}
+          endItem={activePagination.endItem}
+          pageSize={pageSize}
+          onPageChange={setCurrentPage}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setCurrentPage(1);
+          }}
+        />
       </div>
 
       {/* MODAL VOID TRANSAKSI */}
