@@ -53,7 +53,6 @@ class SaleController extends Controller
             ? Carbon::parse($endDate, 'Asia/Jakarta')->endOfDay()
             : Carbon::now('Asia/Jakarta')->endOfDay();
 
-        // Whitelist kolom sorting agar aman dari SQL injection
         $allowedSorts = [
             'sold_at' => 'sales.sold_at',
             'receipt_no' => 'sales.receipt_no',
@@ -65,14 +64,25 @@ class SaleController extends Controller
         $sortDir = strtolower((string) $request->query('sort_dir', 'desc')) === 'asc' ? 'asc' : 'desc';
 
         return Sale::query()
-            ->select('sales.*', 'users.name as cashier_name')
+            ->select('sales.*', 'users.name as cashier_name', 'members.name as member_name')
             ->leftJoin('users', 'users.id', '=', 'sales.cashier_id')
+            ->leftJoin('members', 'members.id', '=', 'sales.member_id')
             ->where('sales.tenant_id', $tenantId)
             ->whereIn('sales.status', ['completed', 'voided'])
             ->whereBetween('sales.sold_at', [$start, $end])
             ->when($outletId, fn ($q) => $q->where('sales.outlet_id', $outletId))
             ->when($status, fn ($q) => $q->where('sales.status', $status))
-            ->when($search !== '', fn ($q) => $q->where('sales.receipt_no', 'ilike', "%{$search}%"))
+            ->when($search !== '', function ($q) use ($search) {
+                $q->where(function ($sub) use ($search) {
+                    $sub->where('sales.receipt_no', 'ilike', "%{$search}%")
+                        ->orWhere('users.name', 'ilike', "%{$search}%")
+                        ->orWhere('members.name', 'ilike', "%{$search}%")
+                        ->orWhereHas('items', function ($itemQ) use ($search) {
+                            $itemQ->where('name_snapshot', 'ilike', "%{$search}%")
+                                ->orWhere('sku_snapshot', 'ilike', "%{$search}%");
+                        });
+                });
+            })
             ->orderBy($sortBy, $sortDir)
             ->orderByDesc('sales.id');
     }

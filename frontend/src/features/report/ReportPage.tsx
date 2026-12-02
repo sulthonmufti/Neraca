@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -498,6 +498,15 @@ export function ReportPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [txSearch, setTxSearch] = useState('');
+  const [debouncedTxSearch, setDebouncedTxSearch] = useState('');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedTxSearch(txSearch.trim());
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [txSearch]);
+
   const [exportingCsv, setExportingCsv] = useState(false);
 
   // Modal Void
@@ -591,7 +600,7 @@ export function ReportPage() {
     queryKey: [
       'report-sales-history',
       queryParams,
-      txSearch,
+      debouncedTxSearch,
       currentPage,
       pageSize,
       sortConfig?.key,
@@ -602,7 +611,7 @@ export function ReportPage() {
       const res = await api.get('/sales', {
         params: {
           ...queryParams,
-          search: txSearch.trim() || undefined,
+          search: debouncedTxSearch || undefined,
           page: currentPage,
           per_page: pageSize,
           sort_by: sortConfig?.key || undefined,
@@ -759,7 +768,7 @@ export function ReportPage() {
         const res = await api.get('/sales/export', {
           params: {
             ...queryParams,
-            search: txSearch.trim() || undefined,
+            search: debouncedTxSearch || undefined,
             sort_by: sortConfig?.key || undefined,
             sort_dir: sortConfig?.dir || undefined,
           },
@@ -1055,7 +1064,7 @@ export function ReportPage() {
           </div>
 
           {activeTab === 'transactions' && (
-            <div className="relative w-full sm:w-64">
+            <div className="relative w-full sm:w-72">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -1064,7 +1073,7 @@ export function ReportPage() {
                   setTxSearch(e.target.value);
                   setCurrentPage(1);
                 }}
-                placeholder="Cari no. struk..."
+                placeholder="Cari no. struk, kasir, member, produk..."
                 className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#F5F6FA] text-xs focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
               />
             </div>
