@@ -25,6 +25,7 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
 
     // Endpoint Transaksi Penjualan (Sales)
     Route::get('/sales', [SaleController::class, 'index']);
+    Route::get('/sales/export', [SaleController::class, 'exportCsv']);
     Route::post('/sales', [SaleController::class, 'store']);
     Route::post('/sales/{id}/void', [SaleController::class, 'voidSale']);
     Route::post('/sales/{id}/returns', [SaleController::class, 'returnSale']);
