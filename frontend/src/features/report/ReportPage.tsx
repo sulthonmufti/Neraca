@@ -130,6 +130,18 @@ interface SaleRecord {
   payments: SalePayment[];
 }
 
+interface SalesPaginatedResponse {
+  data: SaleRecord[];
+  meta: {
+    current_page: number;
+    last_page: number;
+    per_page: number;
+    total: number;
+    from: number;
+    to: number;
+  };
+}
+
 interface ShiftRecord {
   id: number;
   status: 'open' | 'closed';
@@ -486,6 +498,7 @@ export function ReportPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [txSearch, setTxSearch] = useState('');
+  const [exportingCsv, setExportingCsv] = useState(false);
 
   // Modal Void
   const [voidTarget, setVoidTarget] = useState<SaleRecord | null>(null);
@@ -503,9 +516,11 @@ export function ReportPage() {
   const handleTabChange = (tab: ReportTab) => {
     setActiveTab(tab);
     setSortConfig(null);
+    setCurrentPage(1);
   };
 
   const handleSort = (key: string) => {
+    setCurrentPage(1);
     setSortConfig((prev) => {
       if (prev?.key === key) {
         return { key, dir: prev.dir === 'desc' ? 'asc' : 'desc' };
@@ -527,6 +542,7 @@ export function ReportPage() {
       setStartDate(toDateInput(start));
       setEndDate(end);
     }
+    setCurrentPage(1);
   };
 
   const queryParams = {
@@ -571,16 +587,43 @@ export function ReportPage() {
     },
   });
 
-  const { data: salesRows = [], isLoading: loadingSales } = useQuery<SaleRecord[]>({
-    queryKey: ['report-sales-history', queryParams, txSearch],
+  const { data: salesResponse, isLoading: loadingSales } = useQuery<SalesPaginatedResponse>({
+    queryKey: [
+      'report-sales-history',
+      queryParams,
+      txSearch,
+      currentPage,
+      pageSize,
+      sortConfig?.key,
+      sortConfig?.dir,
+    ],
     enabled: activeTab === 'transactions',
     queryFn: async () => {
       const res = await api.get('/sales', {
-        params: { ...queryParams, search: txSearch.trim() || undefined },
+        params: {
+          ...queryParams,
+          search: txSearch.trim() || undefined,
+          page: currentPage,
+          per_page: pageSize,
+          sort_by: sortConfig?.key || undefined,
+          sort_dir: sortConfig?.dir || undefined,
+        },
       });
-      return res.data?.data ?? [];
+      return {
+        data: res.data?.data ?? [],
+        meta: res.data?.meta ?? {
+          current_page: 1,
+          last_page: 1,
+          per_page: pageSize,
+          total: 0,
+          from: 0,
+          to: 0,
+        },
+      };
     },
   });
+
+  const salesRows = salesResponse?.data ?? [];
 
   const { data: shiftRows = [], isLoading: loadingShifts } = useQuery<ShiftRecord[]>({
     queryKey: ['report-shifts-history', queryParams],
@@ -673,14 +716,20 @@ export function ReportPage() {
   const sortedProducts = useMemo(() => sortRows(productRows, sortConfig), [productRows, sortConfig]);
   const sortedPayments = useMemo(() => sortRows(paymentRows, sortConfig), [paymentRows, sortConfig]);
   const sortedCashiers = useMemo(() => sortRows(cashierRows, sortConfig), [cashierRows, sortConfig]);
-  const sortedSales = useMemo(() => sortRows(salesRows, sortConfig), [salesRows, sortConfig]);
   const sortedShifts = useMemo(() => sortRows(shiftRows, sortConfig), [shiftRows, sortConfig]);
 
   const dailyPage = useMemo(() => paginateRows(sortedDaily, currentPage, pageSize), [sortedDaily, currentPage, pageSize]);
   const productPage = useMemo(() => paginateRows(sortedProducts, currentPage, pageSize), [sortedProducts, currentPage, pageSize]);
   const paymentPage = useMemo(() => paginateRows(sortedPayments, currentPage, pageSize), [sortedPayments, currentPage, pageSize]);
   const cashierPage = useMemo(() => paginateRows(sortedCashiers, currentPage, pageSize), [sortedCashiers, currentPage, pageSize]);
-  const salesPage = useMemo(() => paginateRows(sortedSales, currentPage, pageSize), [sortedSales, currentPage, pageSize]);
+  const salesPage = {
+    pagedRows: salesRows,
+    currentPage: salesResponse?.meta.current_page ?? currentPage,
+    totalPages: salesResponse?.meta.last_page ?? 1,
+    totalItems: salesResponse?.meta.total ?? 0,
+    startItem: salesResponse?.meta.from ?? 0,
+    endItem: salesResponse?.meta.to ?? 0,
+  };
   const shiftPage = useMemo(() => paginateRows(sortedShifts, currentPage, pageSize), [sortedShifts, currentPage, pageSize]);
 
   const activePagination =
@@ -702,8 +751,34 @@ export function ReportPage() {
       : '0.0';
 
   // Export CSV sesuai tab aktif
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     const suffix = `${startDate}_sd_${endDate}.csv`;
+    if (activeTab === 'transactions') {
+      try {
+        setExportingCsv(true);
+        const res = await api.get('/sales/export', {
+          params: {
+            ...queryParams,
+            search: txSearch.trim() || undefined,
+            sort_by: sortConfig?.key || undefined,
+            sort_dir: sortConfig?.dir || undefined,
+          },
+          responseType: 'blob',
+        });
+        const url = URL.createObjectURL(new Blob([res.data], { type: 'text/csv;charset=utf-8;' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `riwayat_transaksi_${suffix}`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      } finally {
+        setExportingCsv(false);
+      }
+      return;
+    }
+
     if (activeTab === 'daily') {
       downloadCsv(
         `laporan_harian_${suffix}`,
@@ -755,19 +830,6 @@ export function ReportPage() {
           r.grand_total,
         ])
       );
-    } else if (activeTab === 'transactions') {
-      downloadCsv(
-        `riwayat_transaksi_${suffix}`,
-        ['No. Struk', 'Waktu', 'Kasir', 'Member', 'Status', 'Total'],
-        sortedSales.map((s) => [
-          s.receipt_no,
-          new Date(s.sold_at).toLocaleString('id-ID'),
-          s.cashier_name ?? 'Kasir',
-          s.member?.name ?? 'Umum',
-          s.status,
-          s.grand_total,
-        ])
-      );
     } else if (activeTab === 'shifts') {
       downloadCsv(
         `riwayat_shift_${suffix}`,
@@ -804,14 +866,20 @@ export function ReportPage() {
             <input
               type="date"
               value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
+              onChange={(e) => {
+                setStartDate(e.target.value);
+                setCurrentPage(1);
+              }}
               className="bg-transparent text-[#1c1c1e] font-medium focus:outline-none"
             />
             <span className="text-slate-400">—</span>
             <input
               type="date"
               value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
+              onChange={(e) => {
+                setEndDate(e.target.value);
+                setCurrentPage(1);
+              }}
               className="bg-transparent text-[#1c1c1e] font-medium focus:outline-none"
             />
           </div>
@@ -843,10 +911,15 @@ export function ReportPage() {
           <button
             type="button"
             onClick={handleExportCsv}
-            className="h-10 px-4 rounded-xl bg-[#1c1c1e] hover:bg-black text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+            disabled={exportingCsv}
+            className="h-10 px-4 rounded-xl bg-[#1c1c1e] hover:bg-black text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            <Download className="w-3.5 h-3.5" />
-            Export CSV
+            {exportingCsv ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            {exportingCsv ? 'Mengunduh...' : 'Export CSV'}
           </button>
         </div>
       </div>
@@ -987,7 +1060,10 @@ export function ReportPage() {
               <input
                 type="text"
                 value={txSearch}
-                onChange={(e) => setTxSearch(e.target.value)}
+                onChange={(e) => {
+                  setTxSearch(e.target.value);
+                  setCurrentPage(1);
+                }}
                 placeholder="Cari no. struk..."
                 className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#F5F6FA] text-xs focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
               />
@@ -1162,7 +1238,7 @@ export function ReportPage() {
               <div className="flex items-center justify-center py-12 text-slate-400 text-sm gap-2">
                 <Loader2 className="w-4 h-4 animate-spin" /> Memuat riwayat transaksi...
               </div>
-            ) : sortedSales.length === 0 ? (
+            ) : salesRows.length === 0 ? (
               <div className="text-center py-12 text-slate-400 text-sm">
                 Belum ada transaksi pada periode ini.
               </div>
