@@ -16,6 +16,7 @@ use App\Modules\Member\Models\Member;
 use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use App\Modules\Cash\Models\CashMovement;
 
 class SaleController extends Controller
 {
@@ -101,9 +102,24 @@ class SaleController extends Controller
             ->with($relations)
             ->paginate($perPage);
 
+        $items = collect($paginator->items());
+        $saleIds = $items->pluck('id')->all();
+
+        $cashMovementsBySale = CashMovement::whereIn('sale_id', $saleIds)
+            ->orderBy('id')
+            ->get(['id', 'shift_id', 'sale_id', 'type', 'amount', 'reason', 'created_at'])
+            ->groupBy('sale_id');
+
+        $items->each(function ($sale) use ($cashMovementsBySale) {
+            $sale->setAttribute(
+                'cash_movements',
+                $cashMovementsBySale->get($sale->id, collect())->values()
+            );
+        });
+
         return response()->json([
             'success' => true,
-            'data' => $paginator->items(),
+            'data' => $items->values()->all(),
             'meta' => [
                 'current_page' => $paginator->currentPage(),
                 'last_page' => $paginator->lastPage(),

@@ -104,6 +104,16 @@ interface SalePayment {
   payment_method?: { id: number; name: string; type: string };
 }
 
+interface SaleCashMovement {
+  id: number;
+  shift_id: number;
+  sale_id: number | null;
+  type: 'sale_cash' | 'refund_cash' | 'cash_in' | 'cash_out' | 'topup_cash' | string;
+  amount: number;
+  reason: string | null;
+  created_at: string;
+}
+
 interface SaleRecord {
   id: number;
   receipt_no: string;
@@ -126,6 +136,8 @@ interface SaleRecord {
     receipt_header?: string | null;
     receipt_footer?: string | null;
   } | null;
+  shift_id?: number | null;
+  cash_movements?: SaleCashMovement[];
   items: SaleItem[];
   payments: SalePayment[];
 }
@@ -169,6 +181,23 @@ const formatRp = (n: number) =>
     currency: 'IDR',
     maximumFractionDigits: 0,
   }).format(n);
+
+const cashMovementLabel = (type: string) => {
+  switch (type) {
+    case 'sale_cash':
+      return 'Kas Penjualan';
+    case 'refund_cash':
+      return 'Refund Kas';
+    case 'cash_in':
+      return 'Kas Masuk';
+    case 'cash_out':
+      return 'Kas Keluar';
+    case 'topup_cash':
+      return 'Topup Tunai';
+    default:
+      return type;
+  }
+};
 
 const toDateInput = (d: Date) => {
   const year = d.getFullYear();
@@ -1258,6 +1287,7 @@ export function ReportPage() {
                     <SortableTh label="No. Struk & Waktu" sortKey="sold_at" sortConfig={sortConfig} onSort={handleSort} />
                     <SortableTh label="Kasir & Member" sortKey="cashier_name" sortConfig={sortConfig} onSort={handleSort} />
                     <th className="py-3 px-3">Item & Pembayaran</th>
+                    <th className="py-3 px-3">Mutasi Kas</th>
                     <SortableTh label="Total" sortKey="grand_total" sortConfig={sortConfig} onSort={handleSort} align="right" />
                     <SortableTh label="Status" sortKey="status" sortConfig={sortConfig} onSort={handleSort} />
                     <th className="py-3 px-3 text-right">Aksi</th>
@@ -1286,6 +1316,57 @@ export function ReportPage() {
                         <div className="text-[11px] text-slate-400">
                           {s.payments.map((p) => p.payment_method?.name ?? 'Bayar').join(' + ')}
                         </div>
+                      </td>
+                      <td className="py-3 px-3">
+                        {s.cash_movements && s.cash_movements.length > 0 ? (
+                          <div className="space-y-1">
+                            {s.cash_movements.map((cm) => {
+                              const amt = Number(cm.amount);
+                              return (
+                                <div key={cm.id} className="leading-tight">
+                                  <div className="flex items-center gap-1.5 whitespace-nowrap">
+                                    <span
+                                      className={`font-semibold ${
+                                        amt >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                                      }`}
+                                    >
+                                      {amt >= 0 ? `+${formatRp(amt)}` : formatRp(amt)}
+                                    </span>
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#F5F6FA] text-slate-600">
+                                      {cashMovementLabel(cm.type)}
+                                    </span>
+                                  </div>
+                                  <div
+                                    className="text-[11px] text-slate-400 max-w-[220px] truncate"
+                                    title={cm.reason || ''}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => handleTabChange('shifts')}
+                                      className="text-[#7c6fd6] hover:underline font-medium cursor-pointer"
+                                    >
+                                      Shift #{cm.shift_id}
+                                    </button>
+                                    {cm.reason ? ` · ${cm.reason}` : ''}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="text-[11px] text-slate-400 leading-tight">
+                            <div>Non-tunai</div>
+                            {s.shift_id && (
+                              <button
+                                type="button"
+                                onClick={() => handleTabChange('shifts')}
+                                className="text-[#7c6fd6] hover:underline font-medium cursor-pointer"
+                              >
+                                Shift #{s.shift_id}
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-right font-bold text-[#7c6fd6] whitespace-nowrap">
                         {formatRp(Number(s.grand_total))}
