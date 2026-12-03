@@ -36,6 +36,7 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
 
     // Endpoint Shift & Mutasi Kas (Cash)
     Route::get('/shifts', [CashController::class, 'listShifts']);
+    Route::get('/cash-movements', [CashController::class, 'listMovements']);
     Route::get('/shifts/current', [CashController::class, 'currentShift']);
     Route::post('/shifts/open', [CashController::class, 'openShift']);
     Route::post('/shifts/{id}/movements', [CashController::class, 'storeMovement']);
