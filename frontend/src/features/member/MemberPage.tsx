@@ -103,7 +103,7 @@ export function MemberPage() {
   const { data: memberTypes = [], isLoading: loadingTypes } = useQuery<MemberType[]>({
     queryKey: ['member-types'],
     queryFn: async () => {
-      const res = await api.get('/member-types');
+      const res = await api.get('/member/types');
       return res.data?.data ?? [];
     },
   });
@@ -111,7 +111,7 @@ export function MemberPage() {
   const { data: departments = [], isLoading: loadingDepartments } = useQuery<Department[]>({
     queryKey: ['departments'],
     queryFn: async () => {
-      const res = await api.get('/departments');
+      const res = await api.get('/member/departments');
       return res.data?.data ?? [];
     },
   });
@@ -145,7 +145,7 @@ export function MemberPage() {
 
   const createTypeMutation = useMutation({
     mutationFn: async () => {
-      await api.post('/member-types', {
+      await api.post('/member/types', {
         name: typeName.trim(),
         discount_percent: Number(typeDiscount) || 0,
         default_credit_limit: Number(typeCreditLimit) || 0,
@@ -168,7 +168,7 @@ export function MemberPage() {
 
   const createDeptMutation = useMutation({
     mutationFn: async () => {
-      await api.post('/departments', {
+      await api.post('/member/departments', {
         code: deptCode.trim(),
         name: deptName.trim(),
       });
