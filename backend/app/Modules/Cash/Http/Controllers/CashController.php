@@ -225,4 +225,67 @@ class CashController extends Controller
             'data' => $data,
         ]);
     }
+    public function listMovements(Request $request): JsonResponse
+    {
+        $outletId = $request->query('outlet_id');
+        $startDate = $request->query('start_date');
+        $endDate = $request->query('end_date');
+        $type = $request->query('type', 'manual'); // manual | cash_in | cash_out | all
+        $search = trim((string) $request->query('search', ''));
+
+        $start = $startDate
+            ? Carbon::parse($startDate, 'Asia/Jakarta')->startOfDay()
+            : Carbon::now('Asia/Jakarta')->startOfDay();
+
+        $end = $endDate
+            ? Carbon::parse($endDate, 'Asia/Jakarta')->endOfDay()
+            : Carbon::now('Asia/Jakarta')->endOfDay();
+
+        $query = \App\Modules\Cash\Models\CashMovement::query()
+            ->select(
+                'cash_movements.id',
+                'cash_movements.shift_id',
+                'cash_movements.sale_id',
+                'cash_movements.type',
+                'cash_movements.amount',
+                'cash_movements.reason',
+                'cash_movements.created_at',
+                'users.name as user_name',
+                'sales.receipt_no as receipt_no'
+            )
+            ->join('shifts', 'shifts.id', '=', 'cash_movements.shift_id')
+            ->leftJoin('users', 'users.id', '=', 'cash_movements.user_id')
+            ->leftJoin('sales', 'sales.id', '=', 'cash_movements.sale_id')
+            ->when($outletId, fn ($q) => $q->where('shifts.outlet_id', $outletId))
+            ->whereBetween('cash_movements.created_at', [$start, $end]);
+
+        if ($type === 'manual') {
+            $query->whereIn('cash_movements.type', ['cash_in', 'cash_out']);
+        } elseif ($type !== 'all' && $type !== '') {
+            $query->where('cash_movements.type', $type);
+        }
+
+        if ($search !== '') {
+            $query->where(function ($sub) use ($search) {
+                $sub->where('cash_movements.reason', 'ilike', "%{$search}%")
+                    ->orWhere('users.name', 'ilike', "%{$search}%")
+                    ->orWhere('sales.receipt_no', 'ilike', "%{$search}%");
+            });
+        }
+
+        $movements = $query->orderByDesc('cash_movements.created_at')->get();
+
+        $totalIn = (int) $movements->filter(fn ($m) => (int) $m->amount > 0)->sum('amount');
+        $totalOut = (int) abs($movements->filter(fn ($m) => (int) $m->amount < 0)->sum('amount'));
+
+        return response()->json([
+            'success' => true,
+            'data' => $movements,
+            'summary' => [
+                'total_in' => $totalIn,
+                'total_out' => $totalOut,
+                'net_cash' => $totalIn - $totalOut,
+            ],
+        ]);
+    }
 }

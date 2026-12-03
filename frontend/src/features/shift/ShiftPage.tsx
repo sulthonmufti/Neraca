@@ -113,6 +113,7 @@ export function ShiftPage() {
       setMovementReason('');
       setFeedback({ type: 'success', message: 'Mutasi kas berhasil dicatat.' });
       queryClient.invalidateQueries({ queryKey: ['current-shift', outletId] });
+      queryClient.invalidateQueries({ queryKey: ['report-cash-movements'] });
     },
     onError: (err: any) => {
       setFeedback({
@@ -128,7 +129,7 @@ export function ShiftPage() {
       if (!data?.shift.id) return;
       const res = await api.post(`/shifts/${data.shift.id}/close`, {
         counted_cash: Number(countedCash) || 0,
-        note: closeNote || null,
+        close_note: closeNote || null,
       });
       return res.data;
     },

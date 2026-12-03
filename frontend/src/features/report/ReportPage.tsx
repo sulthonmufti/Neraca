@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   ArrowDown,
+  ArrowLeftRight,
   ArrowUp,
   ArrowUpDown,
   Ban,
@@ -167,6 +168,27 @@ interface ShiftRecord {
   diff_cash: number | null;
   note: string | null;
   movements_count: number;
+}
+
+interface CashMovementReportRow {
+  id: number;
+  shift_id: number;
+  sale_id: number | null;
+  type: string;
+  amount: number;
+  reason: string | null;
+  created_at: string;
+  user_name: string | null;
+  receipt_no: string | null;
+}
+
+interface CashMovementsResponse {
+  data: CashMovementReportRow[];
+  summary: {
+    total_in: number;
+    total_out: number;
+    net_cash: number;
+  };
 }
 
 interface PaymentMethodOption {
@@ -512,7 +534,14 @@ function TablePagination({
   );
 }
 
-type ReportTab = 'daily' | 'product' | 'payment' | 'cashier' | 'transactions' | 'shifts';
+type ReportTab =
+  | 'daily'
+  | 'product'
+  | 'payment'
+  | 'cashier'
+  | 'transactions'
+  | 'shifts'
+  | 'cash_movements';
 
 export function ReportPage() {
   const queryClient = useQueryClient();
@@ -535,6 +564,17 @@ export function ReportPage() {
     }, 350);
     return () => clearTimeout(timer);
   }, [txSearch]);
+
+  const [cashTypeFilter, setCashTypeFilter] = useState<'manual' | 'cash_in' | 'cash_out' | 'all'>('manual');
+  const [cashSearch, setCashSearch] = useState('');
+  const [debouncedCashSearch, setDebouncedCashSearch] = useState('');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedCashSearch(cashSearch.trim());
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [cashSearch]);
 
   const [exportingCsv, setExportingCsv] = useState(false);
 
@@ -672,6 +712,27 @@ export function ReportPage() {
     },
   });
 
+  const { data: cashMovementsRes, isLoading: loadingCashMovements } = useQuery<CashMovementsResponse>({
+    queryKey: ['report-cash-movements', queryParams, cashTypeFilter, debouncedCashSearch],
+    enabled: activeTab === 'cash_movements',
+    queryFn: async () => {
+      const res = await api.get('/cash-movements', {
+        params: {
+          ...queryParams,
+          type: cashTypeFilter,
+          search: debouncedCashSearch || undefined,
+        },
+      });
+      return {
+        data: res.data?.data ?? [],
+        summary: res.data?.summary ?? { total_in: 0, total_out: 0, net_cash: 0 },
+      };
+    },
+  });
+
+  const cashMovementRows = cashMovementsRes?.data ?? [];
+  const cashMovementSummary = cashMovementsRes?.summary ?? { total_in: 0, total_out: 0, net_cash: 0 };
+
   const { data: paymentMethods = [] } = useQuery<PaymentMethodOption[]>({
     queryKey: ['payment-methods'],
     queryFn: async () => {
@@ -755,6 +816,10 @@ export function ReportPage() {
   const sortedPayments = useMemo(() => sortRows(paymentRows, sortConfig), [paymentRows, sortConfig]);
   const sortedCashiers = useMemo(() => sortRows(cashierRows, sortConfig), [cashierRows, sortConfig]);
   const sortedShifts = useMemo(() => sortRows(shiftRows, sortConfig), [shiftRows, sortConfig]);
+  const sortedCashMovements = useMemo(
+    () => sortRows(cashMovementRows, sortConfig),
+    [cashMovementRows, sortConfig]
+  );
 
   const dailyPage = useMemo(() => paginateRows(sortedDaily, currentPage, pageSize), [sortedDaily, currentPage, pageSize]);
   const productPage = useMemo(() => paginateRows(sortedProducts, currentPage, pageSize), [sortedProducts, currentPage, pageSize]);
@@ -770,6 +835,11 @@ export function ReportPage() {
   };
   const shiftPage = useMemo(() => paginateRows(sortedShifts, currentPage, pageSize), [sortedShifts, currentPage, pageSize]);
 
+  const cashMovementPage = useMemo(
+    () => paginateRows(sortedCashMovements, currentPage, pageSize),
+    [sortedCashMovements, currentPage, pageSize]
+  );
+
   const activePagination =
     activeTab === 'daily'
       ? dailyPage
@@ -781,7 +851,9 @@ export function ReportPage() {
       ? cashierPage
       : activeTab === 'transactions'
       ? salesPage
-      : shiftPage;
+      : activeTab === 'shifts'
+      ? shiftPage
+      : cashMovementPage;
 
   const marginPercent =
     summary && summary.net_sales > 0
@@ -882,6 +954,20 @@ export function ReportPage() {
           sh.counted_cash ?? 0,
           sh.diff_cash ?? 0,
           sh.status,
+        ])
+      );
+    } else if (activeTab === 'cash_movements') {
+      downloadCsv(
+        `mutasi_kas_${suffix}`,
+        ['Waktu', 'Shift', 'Petugas', 'Tipe', 'Keterangan', 'No. Struk', 'Nominal'],
+        sortedCashMovements.map((m) => [
+          new Date(m.created_at).toLocaleString('id-ID'),
+          `Shift #${m.shift_id}`,
+          m.user_name ?? 'Kasir',
+          cashMovementLabel(m.type),
+          m.reason ?? '-',
+          m.receipt_no ?? '-',
+          Number(m.amount),
         ])
       );
     }
@@ -1090,6 +1176,16 @@ export function ReportPage() {
               <Clock className="w-3.5 h-3.5" />
               Riwayat Shift
             </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('cash_movements')}
+              className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'cash_movements' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
+              }`}
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              Kas Masuk / Keluar
+            </button>
           </div>
 
           {activeTab === 'transactions' && (
@@ -1103,6 +1199,22 @@ export function ReportPage() {
                   setCurrentPage(1);
                 }}
                 placeholder="Cari no. struk, kasir, member, produk..."
+                className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#F5F6FA] text-xs focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
+              />
+            </div>
+          )}
+
+          {activeTab === 'cash_movements' && (
+            <div className="relative w-full sm:w-72">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={cashSearch}
+                onChange={(e) => {
+                  setCashSearch(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Cari keterangan atau nama kasir..."
                 className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#F5F6FA] text-xs focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
               />
             </div>
@@ -1516,6 +1628,126 @@ export function ReportPage() {
                 </tbody>
               </table>
             )}
+          </div>
+        )}
+
+        {/* TAB 7: KAS MASUK / KELUAR (MUTASI KAS) */}
+        {activeTab === 'cash_movements' && (
+          <div className="space-y-4">
+            {/* Bar Filter Tipe + Ringkasan Kas Masuk/Keluar */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {(
+                  [
+                    { key: 'manual', label: 'Masuk & Keluar (Manual)' },
+                    { key: 'cash_in', label: 'Kas Masuk' },
+                    { key: 'cash_out', label: 'Kas Keluar' },
+                    { key: 'all', label: 'Semua Mutasi' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => {
+                      setCashTypeFilter(opt.key);
+                      setCurrentPage(1);
+                    }}
+                    className={`px-3 h-8 rounded-lg font-medium transition cursor-pointer ${
+                      cashTypeFilter === opt.key
+                        ? 'bg-[#7c6fd6] text-white'
+                        : 'bg-[#F5F6FA] text-slate-600 hover:bg-slate-200/70'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <div className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 font-semibold">
+                  Masuk: +{formatRp(cashMovementSummary.total_in)}
+                </div>
+                <div className="px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 font-semibold">
+                  Keluar: -{formatRp(cashMovementSummary.total_out)}
+                </div>
+                <div className="px-3 py-1.5 rounded-xl bg-[#F5F6FA] text-[#1c1c1e] font-semibold">
+                  Bersih:{' '}
+                  {cashMovementSummary.net_cash >= 0
+                    ? `+${formatRp(cashMovementSummary.net_cash)}`
+                    : formatRp(cashMovementSummary.net_cash)}
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              {loadingCashMovements ? (
+                <div className="flex items-center justify-center py-12 text-slate-400 text-sm gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" /> Memuat catatan kas masuk/keluar...
+                </div>
+              ) : cashMovementRows.length === 0 ? (
+                <div className="text-center py-12 text-slate-400 text-sm">
+                  Belum ada catatan mutasi kas pada periode ini.
+                </div>
+              ) : (
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wider text-slate-400">
+                      <SortableTh label="Waktu" sortKey="created_at" sortConfig={sortConfig} onSort={handleSort} />
+                      <SortableTh label="Shift & Petugas" sortKey="user_name" sortConfig={sortConfig} onSort={handleSort} />
+                      <SortableTh label="Tipe" sortKey="type" sortConfig={sortConfig} onSort={handleSort} />
+                      <SortableTh label="Keterangan" sortKey="reason" sortConfig={sortConfig} onSort={handleSort} />
+                      <SortableTh label="Nominal" sortKey="amount" sortConfig={sortConfig} onSort={handleSort} align="right" />
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {cashMovementPage.pagedRows.map((m) => {
+                      const amt = Number(m.amount);
+                      const isPositive = amt >= 0;
+                      return (
+                        <tr key={m.id} className="hover:bg-[#F5F6FA]/60">
+                          <td className="py-3 px-3 whitespace-nowrap text-slate-600">
+                            {new Date(m.created_at).toLocaleString('id-ID', {
+                              dateStyle: 'short',
+                              timeStyle: 'short',
+                            })}
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <div className="font-semibold text-[#1c1c1e]">Shift #{m.shift_id}</div>
+                            <div className="text-[11px] text-slate-400">{m.user_name ?? 'Kasir'}</div>
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                                m.type === 'cash_in' || m.type === 'sale_cash'
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-rose-50 text-rose-600'
+                              }`}
+                            >
+                              {cashMovementLabel(m.type)}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="font-medium text-[#1c1c1e]">{m.reason || '-'}</div>
+                            {m.receipt_no && (
+                              <div className="text-[11px] font-mono text-slate-400">
+                                Struk: {m.receipt_no}
+                              </div>
+                            )}
+                          </td>
+                          <td
+                            className={`py-3 px-3 text-right font-bold whitespace-nowrap ${
+                              isPositive ? 'text-emerald-700' : 'text-rose-600'
+                            }`}
+                          >
+                            {isPositive ? `+${formatRp(amt)}` : formatRp(amt)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
           </div>
         )}
 
