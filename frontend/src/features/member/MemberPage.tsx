@@ -5,8 +5,11 @@ import {
   Award,
   Building2,
   Loader2,
+  Pencil,
   Plus,
+  Power,
   Search,
+  Trash2,
   UserPlus,
   Users,
   X,
@@ -38,12 +41,14 @@ interface MemberWallet {
 interface Member {
   id: number;
   member_no: string;
+  member_type_id: number;
+  department_id: number | null;
   card_code: string;
   employee_no: string | null;
   name: string;
   phone: string | null;
   email: string | null;
-  status: string;
+  status: 'active' | 'inactive' | string;
   credit_limit: number;
   joined_at: string;
   note: string | null;
@@ -59,24 +64,32 @@ const formatRp = (n: number) =>
     maximumFractionDigits: 0,
   }).format(n);
 
+const extractError = (err: any, fallback: string) => {
+  const firstErr = Object.values(err.response?.data?.errors ?? {})[0] as string[] | undefined;
+  return firstErr?.[0] || err.response?.data?.message || fallback;
+};
+
 export function MemberPage() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<'members' | 'types' | 'departments'>('members');
   const [search, setSearch] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Form Tipe Member
+  // Form Tipe Member (Create & Edit)
+  const [editingType, setEditingType] = useState<MemberType | null>(null);
   const [typeName, setTypeName] = useState('');
   const [typeDiscount, setTypeDiscount] = useState('');
   const [typeCreditLimit, setTypeCreditLimit] = useState('');
   const [typePointsRate, setTypePointsRate] = useState('');
 
-  // Form Departemen
+  // Form Departemen (Create & Edit)
+  const [editingDept, setEditingDept] = useState<Department | null>(null);
   const [deptCode, setDeptCode] = useState('');
   const [deptName, setDeptName] = useState('');
 
-  // Modal Tambah Member
+  // Modal Member (Create & Edit)
   const [memberModalOpen, setMemberModalOpen] = useState(false);
+  const [editingMember, setEditingMember] = useState<Member | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
   const [memberNo, setMemberNo] = useState('');
   const [memberName, setMemberName] = useState('');
@@ -87,6 +100,7 @@ export function MemberPage() {
   const [email, setEmail] = useState('');
   const [cardCode, setCardCode] = useState('');
   const [creditLimit, setCreditLimit] = useState('');
+  const [memberStatus, setMemberStatus] = useState<'active' | 'inactive'>('active');
   const [note, setNote] = useState('');
 
   // 1. Queries
@@ -116,10 +130,10 @@ export function MemberPage() {
     },
   });
 
-  // 2. Mutations
-  const createMemberMutation = useMutation({
+  // 2. Mutations: MEMBER
+  const saveMemberMutation = useMutation({
     mutationFn: async () => {
-      await api.post('/members', {
+      const payload = {
         member_no: memberNo.trim(),
         member_type_id: Number(memberTypeId),
         department_id: departmentId ? Number(departmentId) : null,
@@ -128,76 +142,217 @@ export function MemberPage() {
         phone: phone.trim() || null,
         email: email.trim() || null,
         card_code: cardCode.trim() || null,
-        credit_limit: creditLimit !== '' ? Number(creditLimit) : undefined,
+        credit_limit: creditLimit !== '' ? Number(creditLimit) : null,
         note: note.trim() || null,
-      });
+        ...(editingMember ? { status: memberStatus } : {}),
+      };
+
+      if (editingMember) {
+        await api.put(`/members/${editingMember.id}`, payload);
+      } else {
+        await api.post('/members', {
+          ...payload,
+          credit_limit: creditLimit !== '' ? Number(creditLimit) : undefined,
+        });
+      }
     },
     onSuccess: () => {
       setMemberModalOpen(false);
+      setEditingMember(null);
       setModalError(null);
       queryClient.invalidateQueries({ queryKey: ['members'] });
     },
     onError: (err: any) => {
-      const firstErr = Object.values(err.response?.data?.errors ?? {})[0] as string[] | undefined;
-      setModalError(firstErr?.[0] || err.response?.data?.message || 'Gagal mendaftarkan member.');
+      setModalError(extractError(err, 'Gagal menyimpan data member.'));
     },
   });
 
-  const createTypeMutation = useMutation({
+  const toggleMemberStatusMutation = useMutation({
+    mutationFn: async (m: Member) => {
+      const nextStatus = m.status === 'active' ? 'inactive' : 'active';
+      await api.put(`/members/${m.id}`, { status: nextStatus });
+    },
+    onSuccess: () => {
+      setErrorMsg(null);
+      queryClient.invalidateQueries({ queryKey: ['members'] });
+    },
+    onError: (err: any) => setErrorMsg(extractError(err, 'Gagal mengubah status member.')),
+  });
+
+  const deleteMemberMutation = useMutation({
+    mutationFn: async (id: number) => {
+      await api.delete(`/members/${id}`);
+    },
+    onSuccess: () => {
+      setErrorMsg(null);
+      queryClient.invalidateQueries({ queryKey: ['members'] });
+    },
+    onError: (err: any) => setErrorMsg(extractError(err, 'Gagal menghapus member.')),
+  });
+
+  // 3. Mutations: TIPE MEMBER
+  const saveTypeMutation = useMutation({
     mutationFn: async () => {
-      await api.post('/member/types', {
+      const payload = {
         name: typeName.trim(),
         discount_percent: Number(typeDiscount) || 0,
         default_credit_limit: Number(typeCreditLimit) || 0,
         points_rate: Number(typePointsRate) || 0,
-      });
+      };
+      if (editingType) {
+        await api.put(`/member/types/${editingType.id}`, payload);
+      } else {
+        await api.post('/member/types', payload);
+      }
     },
     onSuccess: () => {
-      setTypeName('');
-      setTypeDiscount('');
-      setTypeCreditLimit('');
-      setTypePointsRate('');
+      resetTypeForm();
+      setErrorMsg(null);
+      queryClient.invalidateQueries({ queryKey: ['member-types'] });
+      queryClient.invalidateQueries({ queryKey: ['members'] });
+    },
+    onError: (err: any) => setErrorMsg(extractError(err, 'Gagal menyimpan tipe member.')),
+  });
+
+  const toggleTypeStatusMutation = useMutation({
+    mutationFn: async (t: MemberType) => {
+      await api.put(`/member/types/${t.id}`, { is_active: !t.is_active });
+    },
+    onSuccess: () => {
       setErrorMsg(null);
       queryClient.invalidateQueries({ queryKey: ['member-types'] });
     },
-    onError: (err: any) => {
-      const firstErr = Object.values(err.response?.data?.errors ?? {})[0] as string[] | undefined;
-      setErrorMsg(firstErr?.[0] || err.response?.data?.message || 'Gagal menambah tipe member.');
-    },
+    onError: (err: any) => setErrorMsg(extractError(err, 'Gagal mengubah status tipe member.')),
   });
 
-  const createDeptMutation = useMutation({
-    mutationFn: async () => {
-      await api.post('/member/departments', {
-        code: deptCode.trim(),
-        name: deptName.trim(),
-      });
+  const deleteTypeMutation = useMutation({
+    mutationFn: async (id: number) => {
+      await api.delete(`/member/types/${id}`);
     },
     onSuccess: () => {
-      setDeptCode('');
-      setDeptName('');
+      if (editingType) resetTypeForm();
+      setErrorMsg(null);
+      queryClient.invalidateQueries({ queryKey: ['member-types'] });
+    },
+    onError: (err: any) => setErrorMsg(extractError(err, 'Gagal menghapus tipe member.')),
+  });
+
+  // 4. Mutations: DEPARTEMEN
+  const saveDeptMutation = useMutation({
+    mutationFn: async () => {
+      const payload = {
+        code: deptCode.trim(),
+        name: deptName.trim(),
+      };
+      if (editingDept) {
+        await api.put(`/member/departments/${editingDept.id}`, payload);
+      } else {
+        await api.post('/member/departments', payload);
+      }
+    },
+    onSuccess: () => {
+      resetDeptForm();
+      setErrorMsg(null);
+      queryClient.invalidateQueries({ queryKey: ['departments'] });
+      queryClient.invalidateQueries({ queryKey: ['members'] });
+    },
+    onError: (err: any) => setErrorMsg(extractError(err, 'Gagal menyimpan departemen.')),
+  });
+
+  const toggleDeptStatusMutation = useMutation({
+    mutationFn: async (d: Department) => {
+      await api.put(`/member/departments/${d.id}`, { is_active: !d.is_active });
+    },
+    onSuccess: () => {
       setErrorMsg(null);
       queryClient.invalidateQueries({ queryKey: ['departments'] });
     },
-    onError: (err: any) => {
-      const firstErr = Object.values(err.response?.data?.errors ?? {})[0] as string[] | undefined;
-      setErrorMsg(firstErr?.[0] || err.response?.data?.message || 'Gagal menambah departemen.');
-    },
+    onError: (err: any) => setErrorMsg(extractError(err, 'Gagal mengubah status departemen.')),
   });
 
+  const deleteDeptMutation = useMutation({
+    mutationFn: async (id: number) => {
+      await api.delete(`/member/departments/${id}`);
+    },
+    onSuccess: () => {
+      if (editingDept) resetDeptForm();
+      setErrorMsg(null);
+      queryClient.invalidateQueries({ queryKey: ['departments'] });
+    },
+    onError: (err: any) => setErrorMsg(extractError(err, 'Gagal menghapus departemen.')),
+  });
+
+  // Helpers Form
+  const resetTypeForm = () => {
+    setEditingType(null);
+    setTypeName('');
+    setTypeDiscount('');
+    setTypeCreditLimit('');
+    setTypePointsRate('');
+  };
+
+  const startEditType = (t: MemberType) => {
+    setErrorMsg(null);
+    setEditingType(t);
+    setTypeName(t.name);
+    setTypeDiscount(String(Number(t.discount_percent)));
+    setTypeCreditLimit(String(Number(t.default_credit_limit)));
+    setTypePointsRate(String(Number(t.points_rate)));
+  };
+
+  const resetDeptForm = () => {
+    setEditingDept(null);
+    setDeptCode('');
+    setDeptName('');
+  };
+
+  const startEditDept = (d: Department) => {
+    setErrorMsg(null);
+    setEditingDept(d);
+    setDeptCode(d.code);
+    setDeptName(d.name);
+  };
+
   const openCreateMemberModal = () => {
+    setEditingMember(null);
     setModalError(null);
     setMemberNo('');
     setMemberName('');
-    setMemberTypeId(memberTypes[0]?.id ? String(memberTypes[0].id) : '');
+    const firstActiveType = memberTypes.find((t) => t.is_active) ?? memberTypes[0];
+    setMemberTypeId(firstActiveType?.id ? String(firstActiveType.id) : '');
     setDepartmentId('');
     setEmployeeNo('');
     setPhone('');
     setEmail('');
     setCardCode('');
     setCreditLimit('');
+    setMemberStatus('active');
     setNote('');
     setMemberModalOpen(true);
+  };
+
+  const openEditMemberModal = (m: Member) => {
+    setEditingMember(m);
+    setModalError(null);
+    setMemberNo(m.member_no);
+    setMemberName(m.name);
+    setMemberTypeId(String(m.member_type?.id ?? m.member_type_id ?? ''));
+    setDepartmentId(m.department?.id ? String(m.department.id) : m.department_id ? String(m.department_id) : '');
+    setEmployeeNo(m.employee_no ?? '');
+    setPhone(m.phone ?? '');
+    setEmail(m.email ?? '');
+    setCardCode(m.card_code ?? '');
+    setCreditLimit(String(Number(m.credit_limit ?? 0)));
+    setMemberStatus(m.status === 'inactive' ? 'inactive' : 'active');
+    setNote(m.note ?? '');
+    setMemberModalOpen(true);
+  };
+
+  const switchTab = (tab: 'members' | 'types' | 'departments') => {
+    setActiveTab(tab);
+    setErrorMsg(null);
+    resetTypeForm();
+    resetDeptForm();
   };
 
   return (
@@ -214,10 +369,7 @@ export function MemberPage() {
         <div className="flex flex-wrap items-center gap-1.5 bg-[#F5F6FA] p-1.5 rounded-2xl w-fit">
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('members');
-              setErrorMsg(null);
-            }}
+            onClick={() => switchTab('members')}
             className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'members' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
             }`}
@@ -227,10 +379,7 @@ export function MemberPage() {
           </button>
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('types');
-              setErrorMsg(null);
-            }}
+            onClick={() => switchTab('types')}
             className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'types' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
             }`}
@@ -240,10 +389,7 @@ export function MemberPage() {
           </button>
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('departments');
-              setErrorMsg(null);
-            }}
+            onClick={() => switchTab('departments')}
             className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
               activeTab === 'departments' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
             }`}
@@ -305,62 +451,104 @@ export function MemberPage() {
                     <th className="py-3 px-3 text-right">Saldo Deposit</th>
                     <th className="py-3 px-3 text-right">Kredit Terpakai / Limit</th>
                     <th className="py-3 px-3 text-center">Status</th>
+                    <th className="py-3 px-3 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
-                  {members.map((m) => (
-                    <tr key={m.id} className="hover:bg-[#F5F6FA]/60 transition">
-                      <td className="py-3 px-3">
-                        <div className="font-semibold text-xs text-[#1c1c1e]">{m.name}</div>
-                        <div className="text-[11px] text-slate-400">
-                          {m.phone || '-'}
-                          {m.email ? ` · ${m.email}` : ''}
-                        </div>
-                      </td>
-                      <td className="py-3 px-3">
-                        <div className="text-xs font-mono font-semibold text-[#1c1c1e]">
-                          {m.member_no}
-                        </div>
-                        <div className="text-[11px] font-mono text-slate-400">{m.card_code}</div>
-                      </td>
-                      <td className="py-3 px-3">
-                        <div className="text-xs font-medium text-[#7c6fd6]">
-                          {m.member_type?.name ?? '-'}
-                          {Number(m.member_type?.discount_percent ?? 0) > 0 && (
-                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[#7c6fd6]/10 text-[10px] font-semibold">
-                              Diskon {Number(m.member_type?.discount_percent)}%
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          {m.department?.name ?? 'Umum / Tanpa Departemen'}
-                        </div>
-                      </td>
-                      <td className="py-3 px-3 text-right text-xs font-semibold text-emerald-700 whitespace-nowrap">
-                        {formatRp(Number(m.wallet?.balance ?? 0))}
-                      </td>
-                      <td className="py-3 px-3 text-right text-xs whitespace-nowrap">
-                        <span className="font-semibold text-[#1c1c1e]">
-                          {formatRp(Number(m.wallet?.credit_used ?? 0))}
-                        </span>
-                        <span className="text-slate-400">
-                          {' '}
-                          / {formatRp(Number(m.credit_limit ?? 0))}
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 text-center">
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
-                            m.status === 'active'
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-slate-100 text-slate-500'
-                          }`}
-                        >
-                          {m.status === 'active' ? 'Aktif' : m.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                  {members.map((m) => {
+                    const isActive = m.status === 'active';
+                    return (
+                      <tr key={m.id} className="hover:bg-[#F5F6FA]/60 transition">
+                        <td className="py-3 px-3">
+                          <div className="font-semibold text-xs text-[#1c1c1e]">{m.name}</div>
+                          <div className="text-[11px] text-slate-400">
+                            {m.phone || '-'}
+                            {m.email ? ` · ${m.email}` : ''}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="text-xs font-mono font-semibold text-[#1c1c1e]">
+                            {m.member_no}
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-400">{m.card_code}</div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="text-xs font-medium text-[#7c6fd6]">
+                            {m.member_type?.name ?? '-'}
+                            {Number(m.member_type?.discount_percent ?? 0) > 0 && (
+                              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[#7c6fd6]/10 text-[10px] font-semibold">
+                                Diskon {Number(m.member_type?.discount_percent)}%
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {m.department?.name ?? 'Umum / Tanpa Departemen'}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 text-right text-xs font-semibold text-emerald-700 whitespace-nowrap">
+                          {formatRp(Number(m.wallet?.balance ?? 0))}
+                        </td>
+                        <td className="py-3 px-3 text-right text-xs whitespace-nowrap">
+                          <span className="font-semibold text-[#1c1c1e]">
+                            {formatRp(Number(m.wallet?.credit_used ?? 0))}
+                          </span>
+                          <span className="text-slate-400">
+                            {' '}
+                            / {formatRp(Number(m.credit_limit ?? 0))}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-center">
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
+                              isActive
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            {isActive ? 'Aktif' : 'Nonaktif'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditMemberModal(m)}
+                              className="w-8 h-8 rounded-xl bg-[#F5F6FA] hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+                              title="Edit Member"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={toggleMemberStatusMutation.isPending}
+                              onClick={() => toggleMemberStatusMutation.mutate(m)}
+                              className={`w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer ${
+                                isActive
+                                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-700'
+                                  : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
+                              }`}
+                              title={isActive ? 'Nonaktifkan Member' : 'Aktifkan Member'}
+                            >
+                              <Power className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deleteMemberMutation.isPending}
+                              onClick={() => {
+                                if (window.confirm(`Hapus member "${m.name}" (${m.member_no})?`)) {
+                                  deleteMemberMutation.mutate(m.id);
+                                }
+                              }}
+                              className="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center cursor-pointer"
+                              title="Hapus Member"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             )}
@@ -372,11 +560,24 @@ export function MemberPage() {
       {activeTab === 'types' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-4 bg-white rounded-[24px] p-5 shadow-[0_4px_24px_rgba(20,20,40,0.03)] h-fit">
-            <h2 className="text-base font-semibold text-[#1c1c1e] mb-4">Tambah Tipe Member</h2>
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-base font-semibold text-[#1c1c1e]">
+                {editingType ? 'Edit Tipe Member' : 'Tambah Tipe Member'}
+              </h2>
+              {editingType && (
+                <button
+                  type="button"
+                  onClick={resetTypeForm}
+                  className="text-xs text-slate-500 hover:text-[#1c1c1e] cursor-pointer"
+                >
+                  Batal
+                </button>
+              )}
+            </div>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                createTypeMutation.mutate();
+                saveTypeMutation.mutate();
               }}
               className="space-y-3"
             >
@@ -437,10 +638,14 @@ export function MemberPage() {
               </div>
               <button
                 type="submit"
-                disabled={createTypeMutation.isPending}
+                disabled={saveTypeMutation.isPending}
                 className="w-full h-11 rounded-xl bg-[#1c1c1e] hover:bg-black text-white text-sm font-medium cursor-pointer"
               >
-                {createTypeMutation.isPending ? 'Menyimpan...' : 'Simpan Tipe Member'}
+                {saveTypeMutation.isPending
+                  ? 'Menyimpan...'
+                  : editingType
+                  ? 'Perbarui Tipe Member'
+                  : 'Simpan Tipe Member'}
               </button>
             </form>
           </div>
@@ -459,11 +664,18 @@ export function MemberPage() {
                     <th className="py-2.5 px-3 text-right">Diskon</th>
                     <th className="py-2.5 px-3 text-right">Default Limit Kredit</th>
                     <th className="py-2.5 px-3 text-right">Rate Poin</th>
+                    <th className="py-2.5 px-3 text-center">Status</th>
+                    <th className="py-2.5 px-3 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
                   {memberTypes.map((t) => (
-                    <tr key={t.id} className="hover:bg-[#F5F6FA]/60">
+                    <tr
+                      key={t.id}
+                      className={`hover:bg-[#F5F6FA]/60 ${
+                        editingType?.id === t.id ? 'bg-[#7c6fd6]/5' : ''
+                      }`}
+                    >
                       <td className="py-3 px-3 font-semibold text-[#1c1c1e]">{t.name}</td>
                       <td className="py-3 px-3 text-right font-semibold text-[#7c6fd6]">
                         {Number(t.discount_percent)}%
@@ -473,6 +685,55 @@ export function MemberPage() {
                       </td>
                       <td className="py-3 px-3 text-right text-slate-500">
                         {Number(t.points_rate)}
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                            t.is_active
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {t.is_active ? 'Aktif' : 'Nonaktif'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => startEditType(t)}
+                            className="w-8 h-8 rounded-xl bg-[#F5F6FA] hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+                            title="Edit Tipe Member"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={toggleTypeStatusMutation.isPending}
+                            onClick={() => toggleTypeStatusMutation.mutate(t)}
+                            className={`w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer ${
+                              t.is_active
+                                ? 'bg-amber-50 hover:bg-amber-100 text-amber-700'
+                                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
+                            }`}
+                            title={t.is_active ? 'Nonaktifkan Tipe' : 'Aktifkan Tipe'}
+                          >
+                            <Power className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deleteTypeMutation.isPending}
+                            onClick={() => {
+                              if (window.confirm(`Hapus tipe member "${t.name}"?`)) {
+                                deleteTypeMutation.mutate(t.id);
+                              }
+                            }}
+                            className="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center cursor-pointer"
+                            title="Hapus Tipe Member"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -487,11 +748,24 @@ export function MemberPage() {
       {activeTab === 'departments' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-4 bg-white rounded-[24px] p-5 shadow-[0_4px_24px_rgba(20,20,40,0.03)] h-fit">
-            <h2 className="text-base font-semibold text-[#1c1c1e] mb-4">Tambah Departemen</h2>
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-base font-semibold text-[#1c1c1e]">
+                {editingDept ? 'Edit Departemen' : 'Tambah Departemen'}
+              </h2>
+              {editingDept && (
+                <button
+                  type="button"
+                  onClick={resetDeptForm}
+                  className="text-xs text-slate-500 hover:text-[#1c1c1e] cursor-pointer"
+                >
+                  Batal
+                </button>
+              )}
+            </div>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                createDeptMutation.mutate();
+                saveDeptMutation.mutate();
               }}
               className="space-y-3"
             >
@@ -523,10 +797,14 @@ export function MemberPage() {
               </div>
               <button
                 type="submit"
-                disabled={createDeptMutation.isPending}
+                disabled={saveDeptMutation.isPending}
                 className="w-full h-11 rounded-xl bg-[#1c1c1e] hover:bg-black text-white text-sm font-medium cursor-pointer"
               >
-                {createDeptMutation.isPending ? 'Menyimpan...' : 'Simpan Departemen'}
+                {saveDeptMutation.isPending
+                  ? 'Menyimpan...'
+                  : editingDept
+                  ? 'Perbarui Departemen'
+                  : 'Simpan Departemen'}
               </button>
             </form>
           </div>
@@ -543,15 +821,71 @@ export function MemberPage() {
                   <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wider text-slate-400">
                     <th className="py-2.5 px-3">Kode</th>
                     <th className="py-2.5 px-3">Nama Departemen</th>
+                    <th className="py-2.5 px-3 text-center">Status</th>
+                    <th className="py-2.5 px-3 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
                   {departments.map((d) => (
-                    <tr key={d.id} className="hover:bg-[#F5F6FA]/60">
+                    <tr
+                      key={d.id}
+                      className={`hover:bg-[#F5F6FA]/60 ${
+                        editingDept?.id === d.id ? 'bg-[#7c6fd6]/5' : ''
+                      }`}
+                    >
                       <td className="py-3 px-3 font-mono font-semibold text-[#1c1c1e]">
                         {d.code}
                       </td>
                       <td className="py-3 px-3 text-slate-700">{d.name}</td>
+                      <td className="py-3 px-3 text-center">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                            d.is_active
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {d.is_active ? 'Aktif' : 'Nonaktif'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => startEditDept(d)}
+                            className="w-8 h-8 rounded-xl bg-[#F5F6FA] hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+                            title="Edit Departemen"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={toggleDeptStatusMutation.isPending}
+                            onClick={() => toggleDeptStatusMutation.mutate(d)}
+                            className={`w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer ${
+                              d.is_active
+                                ? 'bg-amber-50 hover:bg-amber-100 text-amber-700'
+                                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
+                            }`}
+                            title={d.is_active ? 'Nonaktifkan Departemen' : 'Aktifkan Departemen'}
+                          >
+                            <Power className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deleteDeptMutation.isPending}
+                            onClick={() => {
+                              if (window.confirm(`Hapus departemen "${d.name}" (${d.code})?`)) {
+                                deleteDeptMutation.mutate(d.id);
+                              }
+                            }}
+                            className="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center cursor-pointer"
+                            title="Hapus Departemen"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -561,14 +895,16 @@ export function MemberPage() {
         </div>
       )}
 
-      {/* MODAL TAMBAH MEMBER */}
+      {/* MODAL TAMBAH / EDIT MEMBER */}
       {memberModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-[28px] w-full max-w-xl p-6 shadow-xl my-8">
             <div className="flex items-center justify-between mb-5">
               <div className="flex items-center gap-2">
                 <UserPlus className="w-5 h-5 text-[#8b7fd0]" />
-                <h3 className="text-lg font-semibold text-[#1c1c1e]">Daftar Member Baru</h3>
+                <h3 className="text-lg font-semibold text-[#1c1c1e]">
+                  {editingMember ? 'Edit Data Member' : 'Daftar Member Baru'}
+                </h3>
               </div>
               <button
                 type="button"
@@ -589,7 +925,7 @@ export function MemberPage() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                createMemberMutation.mutate();
+                saveMemberMutation.mutate();
               }}
               className="space-y-3.5"
             >
@@ -636,6 +972,7 @@ export function MemberPage() {
                     {memberTypes.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name} (Diskon {Number(t.discount_percent)}%)
+                        {!t.is_active ? ' [Nonaktif]' : ''}
                       </option>
                     ))}
                   </select>
@@ -654,6 +991,7 @@ export function MemberPage() {
                     {departments.map((d) => (
                       <option key={d.id} value={d.id}>
                         {d.name} ({d.code})
+                        {!d.is_active ? ' [Nonaktif]' : ''}
                       </option>
                     ))}
                   </select>
@@ -721,16 +1059,47 @@ export function MemberPage() {
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">Catatan</label>
-                  <input
-                    type="text"
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                    placeholder="Catatan tambahan..."
-                    className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] text-sm focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
-                  />
-                </div>
+                {editingMember ? (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-500 mb-1">
+                      Status Keanggotaan
+                    </label>
+                    <select
+                      value={memberStatus}
+                      onChange={(e) =>
+                        setMemberStatus(e.target.value === 'inactive' ? 'inactive' : 'active')
+                      }
+                      className="w-full h-11 px-3 rounded-xl bg-[#F5F6FA] text-sm focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
+                    >
+                      <option value="active">Aktif</option>
+                      <option value="inactive">Nonaktif</option>
+                    </select>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-500 mb-1">Catatan</label>
+                    <input
+                      type="text"
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                      placeholder="Catatan tambahan..."
+                      className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] text-sm focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
+                    />
+                  </div>
+                )}
+
+                {editingMember && (
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-slate-500 mb-1">Catatan</label>
+                    <input
+                      type="text"
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                      placeholder="Catatan tambahan..."
+                      className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] text-sm focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
@@ -743,11 +1112,11 @@ export function MemberPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={createMemberMutation.isPending}
+                  disabled={saveMemberMutation.isPending}
                   className="px-6 h-11 rounded-xl bg-[#1c1c1e] hover:bg-black text-white text-sm font-medium flex items-center gap-2 disabled:opacity-50 cursor-pointer"
                 >
-                  {createMemberMutation.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
-                  Simpan Member
+                  {saveMemberMutation.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {editingMember ? 'Simpan Perubahan' : 'Simpan Member'}
                 </button>
               </div>
             </form>
