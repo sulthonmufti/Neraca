@@ -55,11 +55,17 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
     // Endpoint Modul Member Dasar
     Route::get('/member/departments', [MemberController::class, 'listDepartments']);
     Route::post('/member/departments', [MemberController::class, 'storeDepartment']);
+    Route::put('/member/departments/{id}', [MemberController::class, 'updateDepartment']);
+    Route::delete('/member/departments/{id}', [MemberController::class, 'destroyDepartment']);
     Route::get('/member/types', [MemberController::class, 'listMemberTypes']);
     Route::post('/member/types', [MemberController::class, 'storeMemberType']);
+    Route::put('/member/types/{id}', [MemberController::class, 'updateMemberType']);
+    Route::delete('/member/types/{id}', [MemberController::class, 'destroyMemberType']);
     Route::get('/members/lookup', [MemberController::class, 'lookupByCode']);
     Route::get('/members', [MemberController::class, 'index']);
     Route::post('/members', [MemberController::class, 'store']);
+    Route::put('/members/{id}', [MemberController::class, 'update']);
+    Route::delete('/members/{id}', [MemberController::class, 'destroy']);
 
     // Endpoint Modul Laporan Dasar / Reporting
     Route::get('/reports/sales/summary', [ReportController::class, 'summary']);

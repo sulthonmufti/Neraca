@@ -230,4 +230,221 @@ class MemberController extends Controller
             'data' => $member,
         ]);
     }
+
+    // --- DEPARTMENTS: UPDATE & DELETE ---
+    public function updateDepartment(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $department = Department::where('tenant_id', $tenantId)->findOrFail($id);
+
+        $validator = Validator::make($request->all(), [
+            'code' => [
+                'sometimes',
+                'required',
+                'string',
+                'max:30',
+                Rule::unique('departments', 'code')
+                    ->where('tenant_id', $tenantId)
+                    ->ignore($department->id),
+            ],
+            'name' => 'sometimes|required|string|max:100',
+            'is_active' => 'sometimes|boolean',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'errors' => $validator->errors()], 422);
+        }
+
+        $department->update($validator->validated());
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Departemen berhasil diperbarui',
+            'data' => $department,
+        ]);
+    }
+
+    public function destroyDepartment(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $department = Department::where('tenant_id', $tenantId)->findOrFail($id);
+
+        $isUsed = Member::withTrashed()
+            ->where('tenant_id', $tenantId)
+            ->where('department_id', $department->id)
+            ->exists();
+
+        if ($isUsed) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Departemen tidak dapat dihapus karena masih digunakan oleh data member. Silakan nonaktifkan saja.',
+            ], 422);
+        }
+
+        $department->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Departemen berhasil dihapus',
+        ]);
+    }
+
+    // --- MEMBER TYPES: UPDATE & DELETE ---
+    public function updateMemberType(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $type = MemberType::where('tenant_id', $tenantId)->findOrFail($id);
+
+        $validator = Validator::make($request->all(), [
+            'name' => 'sometimes|required|string|max:100',
+            'discount_percent' => 'sometimes|nullable|numeric|min:0|max:100',
+            'default_credit_limit' => 'sometimes|nullable|integer|min:0',
+            'points_rate' => 'sometimes|nullable|numeric|min:0',
+            'is_active' => 'sometimes|boolean',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['success' => false, 'errors' => $validator->errors()], 422);
+        }
+
+        $data = $validator->validated();
+        if (array_key_exists('discount_percent', $data) && $data['discount_percent'] === null) {
+            $data['discount_percent'] = 0;
+        }
+        if (array_key_exists('default_credit_limit', $data) && $data['default_credit_limit'] === null) {
+            $data['default_credit_limit'] = 0;
+        }
+        if (array_key_exists('points_rate', $data) && $data['points_rate'] === null) {
+            $data['points_rate'] = 0;
+        }
+
+        $type->update($data);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Tipe member berhasil diperbarui',
+            'data' => $type,
+        ]);
+    }
+
+    public function destroyMemberType(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $type = MemberType::where('tenant_id', $tenantId)->findOrFail($id);
+
+        $isUsed = Member::withTrashed()
+            ->where('tenant_id', $tenantId)
+            ->where('member_type_id', $type->id)
+            ->exists();
+
+        if ($isUsed) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Tipe member tidak dapat dihapus karena masih digunakan oleh data member. Silakan nonaktifkan saja.',
+            ], 422);
+        }
+
+        $type->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Tipe member berhasil dihapus',
+        ]);
+    }
+
+    // --- MEMBERS: UPDATE & SOFT DELETE ---
+    public function update(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $member = Member::where('tenant_id', $tenantId)->findOrFail($id);
+
+        $validator = Validator::make($request->all(), [
+            'member_no' => [
+                'sometimes',
+                'required',
+                'string',
+                'max:50',
+                Rule::unique('members', 'member_no')
+                    ->where('tenant_id', $tenantId)
+                    ->ignore($member->id),
+            ],
+            'member_type_id' => [
+                'sometimes',
+                'required',
+                Rule::exists('member_types', 'id')->where('tenant_id', $tenantId),
+            ],
+            'department_id' => [
+                'sometimes',
+                'nullable',
+                Rule::exists('departments', 'id')->where('tenant_id', $tenantId),
+            ],
+            'employee_no' => 'sometimes|nullable|string|max:50',
+            'name' => 'sometimes|required|string|max:150',
+            'phone' => 'sometimes|nullable|string|max:30',
+            'email' => 'sometimes|nullable|email|max:100',
+            'card_code' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:100',
+                Rule::unique('members', 'card_code')
+                    ->where('tenant_id', $tenantId)
+                    ->ignore($member->id),
+            ],
+            'status' => 'sometimes|in:active,inactive',
+            'credit_limit' => 'sometimes|nullable|integer|min:0',
+            'note' => 'sometimes|nullable|string',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Validasi pembaruan member gagal',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $data = $validator->validated();
+
+        if (array_key_exists('card_code', $data) && empty($data['card_code'])) {
+            $data['card_code'] = 'CARD-' . ($data['member_no'] ?? $member->member_no);
+        }
+
+        if (array_key_exists('credit_limit', $data) && $data['credit_limit'] === null) {
+            $typeId = $data['member_type_id'] ?? $member->member_type_id;
+            $memberType = MemberType::where('tenant_id', $tenantId)->findOrFail($typeId);
+            $data['credit_limit'] = $memberType->default_credit_limit;
+        }
+
+        $member->update($data);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Data member berhasil diperbarui',
+            'data' => $member->load(['memberType', 'department', 'wallet']),
+        ]);
+    }
+
+    public function destroy(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $member = Member::with('wallet')
+            ->where('tenant_id', $tenantId)
+            ->findOrFail($id);
+
+        if ($member->wallet && ($member->wallet->balance > 0 || $member->wallet->credit_used > 0)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Member masih memiliki saldo deposit atau kredit terpakai. Lunasi atau nonaktifkan statusnya terlebih dahulu.',
+            ], 422);
+        }
+
+        $member->update(['status' => 'inactive']);
+        $member->delete(); // Soft delete
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Member berhasil dihapus',
+        ]);
+    }
 }
