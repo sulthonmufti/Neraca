@@ -233,7 +233,7 @@ The frontend application provides an intuitive interface tailored for touchscree
    - Member search / card lookup for automatic tier discounts.
    - Split and multi-payment support (Cash, EDC, QRIS, Member balance).
    - **Hold Bills:** Park pending orders with custom notes, retrieve and resume, edit, or cancel hold bills.
-   - **Receipt Modal:** Thermal printer receipt layout with automatic paper cut formatting and browser print trigger.
+   - **Receipt Modal:** Thermal printer receipt layout (optimized for 58mm/80mm paper) with automatic paper cut formatting and browser print trigger.
 
 4. **Shift & Cash Drawer (`/shift`)**
    - Open shifts with initial drawer float (modal kas).
@@ -250,6 +250,19 @@ The frontend application provides an intuitive interface tailored for touchscree
    - **Goods Receipt (GRN):** Record incoming purchase shipments from suppliers, update costs, and receive stock.
    - **Stock Take (Opname):** Physical stock count verification against system balance with discrepancy tracking and notes.
    - **Suppliers:** Manage vendor list and contact information.
+
+7. **Member Management (`/member`)**
+   - **Member Directory:** View, search, and filter members by type, department, and status.
+   - **Member Registration & Editing:** Add new members with card codes, assign tiers and departments, update member information.
+   - **Member Types & Departments:** Configure member tiers (discount rates, credit limits) and corporate departments.
+   - **Status Toggle:** Quickly activate or deactivate member accounts.
+
+8. **Reporting & Analytics (`/report`)**
+   - **Transaction History Tab:** Server-side paginated sales history with sortable columns, date range filters, search, and CSV export.
+   - **Shift History Tab:** View cashier shift logs with opening/closing balances, variances, and performance metrics.
+   - **Cash Movements Tab:** Detailed cash-in/cash-out records with reasons, categories, and summary totals.
+   - **Void & Return Modals:** View void/return transaction details directly from report table.
+   - **Receipt Reprint:** Reprint past transaction receipts with thermal printer formatting (58mm/80mm paper size optimized).
 
 ---
 
@@ -316,11 +329,18 @@ All endpoints are prefixed with `/api/v1`. Protected endpoints require `Authoriz
 |---|---|---|
 | `GET` | `/member/departments` | List member corporate departments |
 | `POST` | `/member/departments` | Create a new department |
+| `PUT` | `/member/departments/{id}` | Update a department |
+| `DELETE` | `/member/departments/{id}` | Delete a department |
 | `GET` | `/member/types` | List member types (discounts, credit limits) |
 | `POST` | `/member/types` | Create a member type |
+| `PUT` | `/member/types/{id}` | Update a member type |
+| `DELETE` | `/member/types/{id}` | Delete a member type |
 | `GET` | `/members/lookup` | Quick member lookup by card code, phone, or member number |
-| `GET` | `/members` | List member directory |
+| `GET` | `/members` | List member directory with filter by type, department, and status |
 | `POST` | `/members` | Register a new member |
+| `PUT` | `/members/{id}` | Update member information |
+| `DELETE` | `/members/{id}` | Delete a member |
+| `PATCH` | `/members/{id}/toggle-status` | Toggle member active/inactive status |
 
 ### Reporting
 | Method | Endpoint | Description |
@@ -329,6 +349,9 @@ All endpoints are prefixed with `/api/v1`. Protected endpoints require `Authoriz
 | `GET` | `/reports/sales/by-product` | Sales report aggregated by product / variant |
 | `GET` | `/reports/sales/by-payment-method` | Revenue breakdown across payment methods |
 | `GET` | `/reports/sales/by-cashier` | Sales performance breakdown per cashier |
+| `GET` | `/sales` | Transaction history with server-side pagination, sorting, and CSV export |
+| `GET` | `/shifts` | Shift history with filter by date range, cashier, and status |
+| `GET` | `/cash-movements` | Cash movement logs (cash-in/cash-out) with filter, summary, and category grouping |
 
 ---
 
