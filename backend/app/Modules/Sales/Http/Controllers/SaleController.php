@@ -93,7 +93,11 @@ class SaleController extends Controller
         $perPage = (int) $request->query('per_page', 10);
         $perPage = max(1, min($perPage, 100));
 
-        $relations = ['items', 'payments.paymentMethod', 'member'];
+        $relations = [
+            'items',
+            'payments.paymentMethod',
+            'member' => fn ($q) => $q->withTrashed(),
+        ];
         if (method_exists(Sale::class, 'outlet')) {
             $relations[] = 'outlet';
         }
@@ -137,9 +141,7 @@ class SaleController extends Controller
         $endDate = $request->query('end_date', Carbon::now('Asia/Jakarta')->toDateString());
         $filename = "riwayat_transaksi_{$startDate}_sd_{$endDate}.csv";
 
-        $query = $this->buildHistoryQuery($request)
-            ->leftJoin('members', 'members.id', '=', 'sales.member_id')
-            ->addSelect('members.name as member_name');
+        $query = $this->buildHistoryQuery($request);
 
         return response()->streamDownload(function () use ($query) {
             $handle = fopen('php://output', 'w');

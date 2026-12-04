@@ -318,7 +318,7 @@ export function MemberPage() {
     setModalError(null);
     setMemberNo('');
     setMemberName('');
-    const firstActiveType = memberTypes.find((t) => t.is_active) ?? memberTypes[0];
+    const firstActiveType = memberTypes.find((t) => t.is_active);
     setMemberTypeId(firstActiveType?.id ? String(firstActiveType.id) : '');
     setDepartmentId('');
     setEmployeeNo('');
@@ -354,6 +354,20 @@ export function MemberPage() {
     resetTypeForm();
     resetDeptForm();
   };
+
+  const currentEditingTypeId = editingMember
+    ? Number(editingMember.member_type?.id ?? editingMember.member_type_id)
+    : null;
+  const currentEditingDeptId = editingMember
+    ? Number(editingMember.department?.id ?? editingMember.department_id ?? 0) || null
+    : null;
+
+  const selectableMemberTypes = memberTypes.filter(
+    (t) => t.is_active || (currentEditingTypeId !== null && t.id === currentEditingTypeId)
+  );
+  const selectableDepartments = departments.filter(
+    (d) => d.is_active || (currentEditingDeptId !== null && d.id === currentEditingDeptId)
+  );
 
   return (
     <div className="space-y-5 pb-8">
@@ -969,7 +983,7 @@ export function MemberPage() {
                     className="w-full h-11 px-3 rounded-xl bg-[#F5F6FA] text-sm focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
                   >
                     <option value="">Pilih Tipe Member</option>
-                    {memberTypes.map((t) => (
+                    {selectableMemberTypes.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name} (Diskon {Number(t.discount_percent)}%)
                         {!t.is_active ? ' [Nonaktif]' : ''}
@@ -988,7 +1002,7 @@ export function MemberPage() {
                     className="w-full h-11 px-3 rounded-xl bg-[#F5F6FA] text-sm focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
                   >
                     <option value="">Tanpa Departemen</option>
-                    {departments.map((d) => (
+                    {selectableDepartments.map((d) => (
                       <option key={d.id} value={d.id}>
                         {d.name} ({d.code})
                         {!d.is_active ? ' [Nonaktif]' : ''}
