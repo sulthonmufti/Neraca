@@ -69,6 +69,7 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
 
     // Endpoint Modul Laporan Dasar / Reporting
     Route::get('/reports/overview', [ReportController::class, 'overview']);
+    Route::put('/reports/overview/target', [ReportController::class, 'updateTarget']);
     Route::get('/reports/sales/summary', [ReportController::class, 'summary']);
     Route::get('/reports/sales/by-product', [ReportController::class, 'byProduct']);
     Route::get('/reports/sales/by-payment-method', [ReportController::class, 'byPaymentMethod']);

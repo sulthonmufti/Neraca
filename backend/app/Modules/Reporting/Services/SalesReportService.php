@@ -191,7 +191,81 @@ class SalesReportService
             ->get();
     }
 
-    //Ringkasan Lengkap untuk Halaman Dashboard (OverviewPage)
+    public function getMonthlyTargetSetting(int $tenantId, ?int $outletId): array
+    {
+        $row = DB::table('settings')
+            ->where('tenant_id', $tenantId)
+            ->where('key', 'monthly_sales_target')
+            ->where(function ($q) use ($outletId) {
+                if ($outletId) {
+                    $q->where('outlet_id', $outletId)->orWhereNull('outlet_id');
+                } else {
+                    $q->whereNull('outlet_id');
+                }
+            })
+            ->orderByRaw('CASE WHEN outlet_id IS NOT NULL THEN 0 ELSE 1 END')
+            ->first();
+
+        if (!$row) {
+            return ['mode' => 'auto', 'amount' => null];
+        }
+
+        $val = json_decode($row->value, true);
+        if (!is_array($val)) {
+            return ['mode' => 'auto', 'amount' => null];
+        }
+
+        $mode = ($val['mode'] ?? 'auto') === 'manual' ? 'manual' : 'auto';
+        $amount = isset($val['amount']) && (int) $val['amount'] > 0 ? (int) $val['amount'] : null;
+
+        if ($mode === 'manual' && !$amount) {
+            $mode = 'auto';
+        }
+
+        return ['mode' => $mode, 'amount' => $amount];
+    }
+
+    public function setMonthlyTargetSetting(int $tenantId, ?int $outletId, string $mode, ?int $amount): array
+    {
+        $cleanMode = ($mode === 'manual' && $amount && $amount > 0) ? 'manual' : 'auto';
+        $payload = json_encode([
+            'mode' => $cleanMode,
+            'amount' => $cleanMode === 'manual' ? (int) $amount : null,
+        ]);
+
+        $existing = DB::table('settings')
+            ->where('tenant_id', $tenantId)
+            ->where('key', 'monthly_sales_target')
+            ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId), fn ($q) => $q->whereNull('outlet_id'))
+            ->first();
+
+        $now = Carbon::now('Asia/Jakarta');
+
+        if ($existing) {
+            DB::table('settings')
+                ->where('id', $existing->id)
+                ->update([
+                    'value' => $payload,
+                    'updated_at' => $now,
+                ]);
+        } else {
+            DB::table('settings')->insert([
+                'tenant_id' => $tenantId,
+                'outlet_id' => $outletId,
+                'key' => 'monthly_sales_target',
+                'value' => $payload,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        }
+
+        return [
+            'mode' => $cleanMode,
+            'amount' => $cleanMode === 'manual' ? (int) $amount : null,
+        ];
+    }
+
+    // Ringkasan Lengkap untuk Halaman Dashboard (OverviewPage)
     public function getOverview(int $tenantId, ?int $outletId, ?int $year = null): array
     {
         $now = Carbon::now('Asia/Jakarta');
@@ -205,7 +279,7 @@ class SalesReportService
         $lastMonthStart = $now->copy()->subMonthNoOverflow()->startOfMonth();
         $lastMonthEnd = $now->copy()->subMonthNoOverflow()->endOfMonth();
 
-        // 1. Sales Analytics (12 Bulan pada Tahun Terpilih)
+        // 1. Sales Analytics (12 Bulan pada Tahun Terpilih) + Target Hybrid
         $monthlyRaw = DB::table('sales')
             ->where('tenant_id', $tenantId)
             ->where('status', 'completed')
@@ -220,8 +294,33 @@ class SalesReportService
             ->get()
             ->keyBy('month_num');
 
+        // Hitung Benchmark Historis (Rata-rata omzet per bulan yang ada transaksi + 10%)
+        $historicalMonths = DB::table('sales')
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'completed')
+            ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId))
+            ->selectRaw("
+                TO_CHAR(sold_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM') as ym,
+                COALESCE(SUM(grand_total), 0) as month_rev
+            ")
+            ->groupByRaw("TO_CHAR(sold_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM')")
+            ->get();
+
+        $avgHistorical = (int) round($historicalMonths->avg('month_rev') ?? 0);
+        // Bulatkan ke kelipatan Rp 50.000 terdekat, fallback Rp 10.000.000 jika belum ada histori
+        $benchmarkTarget = $avgHistorical > 0
+            ? (int) (ceil(($avgHistorical * 1.1) / 50000) * 50000)
+            : 10000000;
+
+        $targetSetting = $this->getMonthlyTargetSetting($tenantId, $outletId);
+        $targetMode = $targetSetting['mode'];
+        $effectiveTarget = ($targetMode === 'manual' && $targetSetting['amount'])
+            ? (int) $targetSetting['amount']
+            : $benchmarkTarget;
+
         $monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         $maxMonthlyRev = (int) ($monthlyRaw->max('revenue') ?? 0);
+        $chartScaleMax = max($maxMonthlyRev, $effectiveTarget, 1);
 
         $monthlyAnalytics = [];
         foreach ($monthNames as $idx => $label) {
@@ -230,21 +329,30 @@ class SalesReportService
             $rev = (int) ($row->revenue ?? 0);
             $txCount = (int) ($row->transactions_count ?? 0);
 
-            if ($maxMonthlyRev > 0) {
-                $solid = $rev > 0 ? max(10, (int) round(($rev / $maxMonthlyRev) * 72)) : 4;
-                $striped = max(14, 92 - $solid);
-            } else {
-                $solid = 6;
-                $striped = 24;
-            }
+            $achievementPct = $effectiveTarget > 0
+                ? (int) round(($rev / $effectiveTarget) * 100)
+                : 0;
+
+            // Tinggi bar proporsional terhadap skala tertinggi (Omzet vs Target)
+            $solidHeight = $rev > 0
+                ? max(10, min(88, (int) round(($rev / $chartScaleMax) * 82)))
+                : 4;
+            $targetHeight = max(20, min(88, (int) round(($effectiveTarget / $chartScaleMax) * 82)));
+
+            // Striped (bar atas) menunjukkan sisa jarak ke target; jika melampaui target tetap tampil tipis sebagai aksen visual
+            $stripedHeight = $targetHeight > $solidHeight
+                ? max(8, $targetHeight - $solidHeight)
+                : 8;
 
             $monthlyAnalytics[] = [
                 'month_num' => $mNum,
                 'month' => $label,
                 'revenue' => $rev,
+                'target' => $effectiveTarget,
+                'achievement_pct' => $achievementPct,
                 'transactions_count' => $txCount,
-                'solid' => $solid,
-                'striped' => $striped,
+                'solid' => $solidHeight,
+                'striped' => $stripedHeight,
                 'active' => ($targetYear === $now->year && $mNum === $now->month),
             ];
         }
@@ -422,7 +530,6 @@ class SalesReportService
             ? (int) round((($thisMonthTx - $lastMonthTx) / $lastMonthTx) * 100)
             : ($thisMonthTx > 0 ? 100 : 0);
 
-        // Total Member Aktif & Rasio Transaksi Member vs Umum
         $totalMembers = (int) DB::table('members')
             ->where('tenant_id', $tenantId)
             ->whereNull('deleted_at')
@@ -444,7 +551,6 @@ class SalesReportService
         $generalTxCount = (int) ($thisMonthStats->general_tx_count ?? 0);
 
         if ($thisMonthTx === 0) {
-            // Fallback ke rasio sepanjang tahun jika bulan ini belum ada transaksi
             $yearRatio = DB::table('sales')
                 ->where('tenant_id', $tenantId)
                 ->where('status', 'completed')
@@ -463,7 +569,6 @@ class SalesReportService
         $memberSharePct = $totalRatioTx > 0 ? (int) round(($memberTxCount / $totalRatioTx) * 100) : 0;
         $generalSharePct = $totalRatioTx > 0 ? (100 - $memberSharePct) : 100;
 
-        // Mini Bar 7 Hari Terakhir untuk Kartu Total Omzet
         $sevenDaysStart = $now->copy()->subDays(6)->startOfDay();
         $sevenDaysRaw = DB::table('sales')
             ->where('tenant_id', $tenantId)
@@ -506,6 +611,12 @@ class SalesReportService
 
         return [
             'year' => $targetYear,
+            'target_config' => [
+                'mode' => $targetMode,
+                'effective_target' => $effectiveTarget,
+                'manual_target' => $targetSetting['amount'],
+                'benchmark_target' => $benchmarkTarget,
+            ],
             'monthly_analytics' => $monthlyAnalytics,
             'payment_share' => $paymentShare,
             'last_activities' => $lastActivities,
