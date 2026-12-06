@@ -68,6 +68,7 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
     Route::delete('/members/{id}', [MemberController::class, 'destroy']);
 
     // Endpoint Modul Laporan Dasar / Reporting
+    Route::get('/reports/overview', [ReportController::class, 'overview']);
     Route::get('/reports/sales/summary', [ReportController::class, 'summary']);
     Route::get('/reports/sales/by-product', [ReportController::class, 'byProduct']);
     Route::get('/reports/sales/by-payment-method', [ReportController::class, 'byPaymentMethod']);

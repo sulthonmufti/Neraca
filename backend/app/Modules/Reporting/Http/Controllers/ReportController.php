@@ -75,4 +75,18 @@ class ReportController extends Controller
             'data' => $data,
         ]);
     }
+
+    public function overview(Request $request): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $outletId = $request->query('outlet_id') ? (int) $request->query('outlet_id') : null;
+        $year = $request->query('year') ? (int) $request->query('year') : null;
+
+        $data = $this->salesReportService->getOverview($tenantId, $outletId, $year);
+
+        return response()->json([
+            'success' => true,
+            'data' => $data,
+        ]);
+    }
 }
