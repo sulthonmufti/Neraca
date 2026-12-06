@@ -1,13 +1,16 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   ArrowUpRight,
   Download,
   Loader2,
   MoreVertical,
+  SlidersHorizontal,
+  Target,
   TrendingDown,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuthStore } from '../../stores/authStore';
@@ -16,6 +19,8 @@ interface MonthlyAnalyticsRow {
   month_num: number;
   month: string;
   revenue: number;
+  target: number;
+  achievement_pct: number;
   transactions_count: number;
   solid: number;
   striped: number;
@@ -52,6 +57,12 @@ interface TopProductRow {
 
 interface OverviewResponse {
   year: number;
+  target_config: {
+    mode: 'auto' | 'manual';
+    effective_target: number;
+    manual_target: number | null;
+    benchmark_target: number;
+  };
   monthly_analytics: MonthlyAnalyticsRow[];
   payment_share: PaymentShareRow[];
   last_activities: LastActivityRow[];
@@ -110,9 +121,18 @@ const formatCompactRp = (n: number) => {
 const DONUT_COLORS = ['#1c1c1e', '#8b7fd0', '#b9aef0', '#e2dcf8'];
 
 export function OverviewPage() {
+  const queryClient = useQueryClient();
   const outletId = useAuthStore((s) => s.outletId);
   const currentYear = new Date().getFullYear();
+
   const [selectedYear, setSelectedYear] = useState<number>(currentYear);
+  const [hoveredMonth, setHoveredMonth] = useState<number | null>(null);
+  const [pinnedMonth, setPinnedMonth] = useState<number | null>(null);
+
+  // Modal Atur Target
+  const [targetModalOpen, setTargetModalOpen] = useState(false);
+  const [targetModeInput, setTargetModeInput] = useState<'auto' | 'manual'>('auto');
+  const [targetAmountInput, setTargetAmountInput] = useState<string>('');
 
   const { data, isLoading } = useQuery<OverviewResponse>({
     queryKey: ['dashboard-overview', outletId, selectedYear],
@@ -127,13 +147,44 @@ export function OverviewPage() {
     },
   });
 
-  const monthlyBars =
+  const saveTargetMutation = useMutation({
+    mutationFn: async () => {
+      await api.put('/reports/overview/target', {
+        outlet_id: outletId || null,
+        mode: targetModeInput,
+        amount: targetModeInput === 'manual' ? Number(targetAmountInput) || 0 : null,
+      });
+    },
+    onSuccess: () => {
+      setTargetModalOpen(false);
+      queryClient.invalidateQueries({ queryKey: ['dashboard-overview'] });
+    },
+  });
+
+  const targetConfig = data?.target_config ?? {
+    mode: 'auto',
+    effective_target: 10000000,
+    manual_target: null,
+    benchmark_target: 10000000,
+  };
+
+  const openTargetModal = () => {
+    setTargetModeInput(targetConfig.mode);
+    setTargetAmountInput(
+      String(targetConfig.manual_target ?? targetConfig.effective_target ?? 10000000)
+    );
+    setTargetModalOpen(true);
+  };
+
+  const monthlyBars: MonthlyAnalyticsRow[] =
     data?.monthly_analytics ??
     ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].map(
-      (m) => ({
-        month_num: 0,
+      (m, i) => ({
+        month_num: i + 1,
         month: m,
         revenue: 0,
+        target: targetConfig.effective_target,
+        achievement_pct: 0,
         transactions_count: 0,
         solid: 6,
         striped: 24,
@@ -141,10 +192,16 @@ export function OverviewPage() {
       })
     );
 
+  // Bulan yang sedang ditampilkan di bar informasi interaktif (prioritas: hover -> pin -> bulan aktif)
+  const focusedBar =
+    monthlyBars.find((b) => b.month_num === hoveredMonth) ??
+    monthlyBars.find((b) => b.month_num === pinnedMonth) ??
+    monthlyBars.find((b) => b.active) ??
+    monthlyBars[monthlyBars.length - 1];
+
   const paymentShare = data?.payment_share ?? [];
   const topPayment = paymentShare[0];
 
-  // Bangun conic-gradient dinamis untuk Donut Chart Metode Bayar
   const donutGradient = (() => {
     if (paymentShare.length === 0) {
       return 'conic-gradient(#e2e8f0 0% 100%)';
@@ -221,16 +278,26 @@ export function OverviewPage() {
 
     lines.push('');
     lines.push('ANALITIK PENJUALAN BULANAN');
-    lines.push(['Bulan', 'Transaksi', 'Omzet (Rp)'].map(escape).join(','));
+    lines.push(
+      ['Bulan', 'Transaksi', 'Omzet (Rp)', 'Target (Rp)', 'Pencapaian (%)'].map(escape).join(',')
+    );
     monthlyBars.forEach((b) => {
-      lines.push([b.month, b.transactions_count, b.revenue].map(escape).join(','));
+      lines.push(
+        [b.month, b.transactions_count, b.revenue, b.target, `${b.achievement_pct}%`]
+          .map(escape)
+          .join(',')
+      );
     });
 
     lines.push('');
     lines.push('PENJUALAN PRODUK TERLARIS');
-    lines.push(['Produk', 'Stok Saat Ini', 'Harga', 'Diskon (%)', 'Qty Terjual'].map(escape).join(','));
+    lines.push(
+      ['Produk', 'Stok Saat Ini', 'Harga', 'Diskon (%)', 'Qty Terjual'].map(escape).join(',')
+    );
     topProducts.forEach((p) => {
-      lines.push([p.name, p.stock, p.price, `${p.discount_percent}%`, p.sold].map(escape).join(','));
+      lines.push(
+        [p.name, p.stock, p.price, `${p.discount_percent}%`, p.sold].map(escape).join(',')
+      );
     });
 
     const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
@@ -250,61 +317,148 @@ export function OverviewPage() {
       <div className="xl:col-span-8 flex flex-col gap-5">
         {/* Sales Analytics Card */}
         <section className="bg-white rounded-[24px] p-6 shadow-[0_4px_24px_rgba(20,20,40,0.03)]">
-          <div className="flex items-center justify-between mb-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-semibold text-[#1c1c1e]">Sales Analytics</h2>
                 {isLoading && <Loader2 className="w-3.5 h-3.5 text-slate-400 animate-spin" />}
               </div>
-              <div className="flex items-center gap-4 mt-1 text-xs text-slate-400">
+              <div className="flex flex-wrap items-center gap-4 mt-1 text-xs text-slate-400">
                 <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#8b7fd0]" />
+                  <span className="w-2 h-2 rounded-full bg-[#7c6fd6]" />
                   Penjualan
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#dcd6f7]" />
-                  Target
+                  <span className="w-2 h-2 rounded-full bg-[#ede9fe]" />
+                  Target: <b className="text-slate-600">{formatCompactRp(targetConfig.effective_target)}/bln</b>{' '}
+                  <span className="text-[11px] text-slate-400">
+                    ({targetConfig.mode === 'manual' ? 'Manual' : 'Auto Benchmark'})
+                  </span>
                 </span>
               </div>
             </div>
-            <select
-              value={selectedYear}
-              onChange={(e) => setSelectedYear(Number(e.target.value))}
-              className="px-4 py-2 rounded-full border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 focus:outline-none cursor-pointer bg-white"
-            >
-              <option value={currentYear}>Tahun ini ({currentYear})</option>
-              <option value={currentYear - 1}>Tahun lalu ({currentYear - 1})</option>
-            </select>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={openTargetModal}
+                className="px-3.5 py-2 rounded-full bg-[#F5F6FA] hover:bg-slate-200/70 text-xs font-medium text-[#1c1c1e] flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#7c6fd6]" />
+                Atur Target
+              </button>
+
+              <select
+                value={selectedYear}
+                onChange={(e) => {
+                  setSelectedYear(Number(e.target.value));
+                  setPinnedMonth(null);
+                }}
+                className="px-4 py-2 rounded-full border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 focus:outline-none cursor-pointer bg-white"
+              >
+                <option value={currentYear}>Tahun ini ({currentYear})</option>
+                <option value={currentYear - 1}>Tahun lalu ({currentYear - 1})</option>
+              </select>
+            </div>
           </div>
 
-          <div className="h-48 flex items-end justify-between gap-2 sm:gap-3 pt-4">
-            {monthlyBars.map((bar) => (
-              <div
-                key={bar.month}
-                title={`${bar.month} ${selectedYear}: ${formatRp(bar.revenue)} (${bar.transactions_count} transaksi)`}
-                className="flex-1 flex flex-col items-center gap-2 group cursor-pointer"
-              >
-                <div className="w-full max-w-[28px] h-36 flex flex-col justify-end gap-1">
-                  <div
-                    style={{ height: `${bar.striped}%` }}
-                    className="w-full rounded-t-lg rounded-b-sm bg-[#ede9fe] transition-all"
-                  />
-                  <div
-                    style={{ height: `${bar.solid}%` }}
-                    className={`w-full rounded-lg transition-all group-hover:bg-[#7c6fd6] ${
-                      bar.active ? 'bg-[#7c6fd6]' : 'bg-[#d4cdf7]'
-                    }`}
-                  />
-                </div>
-                <span
-                  className={`text-[11px] ${
-                    bar.active ? 'font-semibold text-[#1c1c1e]' : 'text-slate-400'
-                  }`}
-                >
-                  {bar.month}
+          {/* Interactive Detail Banner (Update saat Hover atau Klik/Pin Bulan) */}
+          {focusedBar && (
+            <div className="mb-3 px-4 py-2.5 rounded-2xl bg-[#F5F6FA] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded-md bg-[#1c1c1e] text-white font-semibold">
+                  {focusedBar.month} {selectedYear}
+                </span>
+                <span className="text-slate-500">
+                  Omzet: <b className="text-[#1c1c1e]">{formatRp(focusedBar.revenue)}</b>
+                </span>
+                <span className="text-slate-300">•</span>
+                <span className="text-slate-500">
+                  Transaksi: <b className="text-[#1c1c1e]">{focusedBar.transactions_count}</b>
                 </span>
               </div>
-            ))}
+              <div className="flex items-center gap-2">
+                <span
+                  className={`font-semibold ${
+                    focusedBar.achievement_pct >= 100
+                      ? 'text-emerald-600'
+                      : focusedBar.achievement_pct >= 50
+                      ? 'text-[#7c6fd6]'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {focusedBar.achievement_pct}% dari target ({formatCompactRp(focusedBar.target)})
+                </span>
+                {pinnedMonth === focusedBar.month_num && (
+                  <button
+                    type="button"
+                    onClick={() => setPinnedMonth(null)}
+                    className="text-[11px] text-slate-400 hover:text-[#1c1c1e] underline cursor-pointer"
+                  >
+                    Lepas Pin
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Grafik Batang 12 Bulan dengan Hover Popover & Klik Pin */}
+          <div className="h-48 flex items-end justify-between gap-2 sm:gap-3 pt-6 relative">
+            {monthlyBars.map((bar) => {
+              const isHovered = hoveredMonth === bar.month_num;
+              const isPinned = pinnedMonth === bar.month_num;
+              const isHighlighted = isHovered || isPinned || (pinnedMonth === null && bar.active);
+
+              return (
+                <div
+                  key={bar.month}
+                  onMouseEnter={() => setHoveredMonth(bar.month_num)}
+                  onMouseLeave={() => setHoveredMonth(null)}
+                  onClick={() =>
+                    setPinnedMonth((prev) => (prev === bar.month_num ? null : bar.month_num))
+                  }
+                  className="relative flex-1 flex flex-col items-center gap-2 group cursor-pointer select-none"
+                >
+                  {/* Floating Tooltip saat Hover */}
+                  {isHovered && (
+                    <div className="absolute -top-14 left-1/2 -translate-x-1/2 z-20 bg-[#1c1c1e] text-white text-[10px] rounded-xl px-2.5 py-1.5 shadow-lg whitespace-nowrap pointer-events-none">
+                      <div className="font-semibold">
+                        {bar.month} {selectedYear} · {bar.achievement_pct}%
+                      </div>
+                      <div className="text-slate-300">
+                        {formatRp(bar.revenue)} ({bar.transactions_count} trx)
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="w-full max-w-[28px] h-36 flex flex-col justify-end gap-1">
+                    <div
+                      style={{ height: `${bar.striped}%` }}
+                      className={`w-full rounded-t-lg rounded-b-sm transition-all ${
+                        isHighlighted ? 'bg-[#dcd6f7]' : 'bg-[#ede9fe]'
+                      }`}
+                    />
+                    <div
+                      style={{ height: `${bar.solid}%` }}
+                      className={`w-full rounded-lg transition-all ${
+                        isPinned
+                          ? 'bg-[#1c1c1e]'
+                          : isHighlighted
+                          ? 'bg-[#7c6fd6]'
+                          : 'bg-[#d4cdf7] group-hover:bg-[#7c6fd6]'
+                      }`}
+                    />
+                  </div>
+                  <span
+                    className={`text-[11px] ${
+                      isHighlighted ? 'font-semibold text-[#1c1c1e]' : 'text-slate-400'
+                    }`}
+                  >
+                    {bar.month}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </section>
 
@@ -344,7 +498,11 @@ export function OverviewPage() {
                 <span className="text-slate-400">Belum ada transaksi</span>
               ) : (
                 paymentShare.slice(0, 3).map((pm, idx) => (
-                  <span key={pm.payment_method_id} className="flex items-center gap-1.5">
+                  <span
+                    key={pm.payment_method_id}
+                    title={`${pm.name}: ${formatRp(pm.net_amount)} (${pm.percentage}%)`}
+                    className="flex items-center gap-1.5"
+                  >
                     <span
                       style={{ backgroundColor: DONUT_COLORS[idx % DONUT_COLORS.length] }}
                       className="w-2 h-2 rounded-full"
@@ -376,7 +534,10 @@ export function OverviewPage() {
             ) : (
               <div className="space-y-3.5">
                 {lastActivities.map((act, idx) => (
-                  <div key={`${act.code}-${idx}`} className="flex items-center justify-between gap-3">
+                  <div
+                    key={`${act.code}-${idx}`}
+                    className="flex items-center justify-between gap-3"
+                  >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="w-9 h-9 rounded-full bg-[#F5F6FA] text-xs font-semibold text-[#1c1c1e] flex items-center justify-center shrink-0">
                         {act.initials}
@@ -485,7 +646,8 @@ export function OverviewPage() {
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            {membersCard.this_month_member_tx} transaksi member bulan ini ({membersCard.last_month_member_tx} bulan lalu)
+            {membersCard.this_month_member_tx} transaksi member bulan ini (
+            {membersCard.last_month_member_tx} bulan lalu)
           </p>
 
           <div className="mt-5 flex items-center gap-2">
@@ -521,7 +683,9 @@ export function OverviewPage() {
               {formatCompactRp(revenueCard.this_month)}
             </span>
             <span className="text-xs font-medium text-white/90">
-              {revenueCard.growth_pct >= 0 ? `+${revenueCard.growth_pct}%` : `${revenueCard.growth_pct}%`}
+              {revenueCard.growth_pct >= 0
+                ? `+${revenueCard.growth_pct}%`
+                : `${revenueCard.growth_pct}%`}
             </span>
           </div>
           <p className="text-xs text-white/75 mt-1">
@@ -592,6 +756,110 @@ export function OverviewPage() {
           Export Statistik
         </button>
       </div>
+
+      {/* MODAL ATUR TARGET PENJUALAN BULANAN */}
+      {targetModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-[28px] w-full max-w-md p-6 shadow-xl">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <Target className="w-5 h-5 text-[#7c6fd6]" />
+                <h3 className="text-base font-semibold text-[#1c1c1e]">
+                  Atur Target Penjualan Bulanan
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTargetModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveTargetMutation.mutate();
+              }}
+              className="space-y-4"
+            >
+              <div className="grid grid-cols-2 gap-2 bg-[#F5F6FA] p-1.5 rounded-2xl text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setTargetModeInput('auto')}
+                  className={`h-9 rounded-xl transition cursor-pointer ${
+                    targetModeInput === 'auto'
+                      ? 'bg-[#1c1c1e] text-white'
+                      : 'text-slate-600 hover:text-[#1c1c1e]'
+                  }`}
+                >
+                  Otomatis (Benchmark)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTargetModeInput('manual')}
+                  className={`h-9 rounded-xl transition cursor-pointer ${
+                    targetModeInput === 'manual'
+                      ? 'bg-[#1c1c1e] text-white'
+                      : 'text-slate-600 hover:text-[#1c1c1e]'
+                  }`}
+                >
+                  Set Manual (Rp)
+                </button>
+              </div>
+
+              {targetModeInput === 'auto' ? (
+                <div className="p-4 rounded-2xl bg-[#F5F6FA] text-xs text-slate-600 space-y-1.5">
+                  <div className="font-semibold text-[#1c1c1e]">
+                    Target Benchmark Saat Ini: {formatRp(targetConfig.benchmark_target)} / bulan
+                  </div>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Dihitung otomatis dari rata-rata omzet bulanan historis toko Anda ditambah margin
+                    pertumbuhan +10%.
+                  </p>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-slate-500 mb-1.5">
+                    Nominal Target Bulanan (Rp) *
+                  </label>
+                  <input
+                    type="number"
+                    min={100000}
+                    step={50000}
+                    required
+                    value={targetAmountInput}
+                    onChange={(e) => setTargetAmountInput(e.target.value)}
+                    placeholder="Contoh: 15000000"
+                    className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] text-sm font-semibold text-[#1c1c1e] focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Rekomendasi benchmark historis: {formatRp(targetConfig.benchmark_target)}
+                  </p>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setTargetModalOpen(false)}
+                  className="px-4 h-10 rounded-xl bg-[#F5F6FA] text-xs font-medium cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={saveTargetMutation.isPending}
+                  className="px-5 h-10 rounded-xl bg-[#1c1c1e] hover:bg-black text-white text-xs font-medium cursor-pointer"
+                >
+                  {saveTargetMutation.isPending ? 'Menyimpan...' : 'Simpan Target'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
