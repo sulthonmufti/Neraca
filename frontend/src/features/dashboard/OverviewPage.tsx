@@ -133,6 +133,11 @@ const formatCompactRp = (n: number) => {
 
 const DONUT_COLORS = ['#1c1c1e', '#8b7fd0', '#b9aef0', '#e2dcf8'];
 
+// Animasi masuk: tinggi batang "tumbuh" 700ms (deselerasi halus), warna tetap responsif saat hover
+const barTransition = (delayMs = 0) =>
+  `height 700ms cubic-bezier(0.16, 1, 0.3, 1) ${delayMs}ms, background-color 200ms ease-out`;
+const stagger = (delayMs: number) => ({ animationDelay: `${delayMs}ms` });
+
 type CardMenuKey = 'payment' | 'members' | 'revenue' | 'transactions' | null;
 
 export function OverviewPage() {
@@ -142,6 +147,13 @@ export function OverviewPage() {
   const currentYear = new Date().getFullYear();
 
   const [selectedYear, setSelectedYear] = useState<number>(currentYear);
+
+  // Flag agar batang grafik selalu tumbuh dari 0 saat halaman dibuka (termasuk saat data dari cache)
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setMounted(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
   const [hoveredMonth, setHoveredMonth] = useState<number | null>(null);
   const [pinnedMonth, setPinnedMonth] = useState<number | null>(null);
 
@@ -151,6 +163,7 @@ export function OverviewPage() {
 
   // State Interaksi Kartu Metode Bayar
   const [hoveredPaymentIdx, setHoveredPaymentIdx] = useState<number | null>(null);
+  const [donutSweep, setDonutSweep] = useState(0); // 0..100, progres animasi donut
 
   // State Interaksi Kartu Total Member
   const [memberScope, setMemberScope] = useState<'month' | 'year'>('month');
@@ -245,18 +258,57 @@ export function OverviewPage() {
   const activePayment =
     (hoveredPaymentIdx !== null ? paymentShare[hoveredPaymentIdx] : null) ?? paymentShare[0];
 
+  // Animasi donut: conic-gradient tidak bisa di-transisi CSS, jadi sapuannya digerakkan lewat JS
+  const paymentSignature = paymentShare
+    .map((p) => `${p.payment_method_id}:${p.percentage}`)
+    .join('|');
+
+  useEffect(() => {
+    if (!paymentSignature) {
+      setDonutSweep(0);
+      return;
+    }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setDonutSweep(100);
+      return;
+    }
+
+    const DELAY_MS = 250; // menunggu kartu selesai fade-in
+    const DURATION_MS = 900;
+    let raf = 0;
+    let startTs: number | null = null;
+    setDonutSweep(0);
+
+    const tick = (ts: number) => {
+      if (startTs === null) startTs = ts;
+      const t = Math.min(1, Math.max(0, (ts - startTs - DELAY_MS) / DURATION_MS));
+      setDonutSweep(100 * (1 - Math.pow(1 - t, 3))); // ease-out cubic
+      if (t < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [paymentSignature]);
+
   const donutGradient = (() => {
     if (paymentShare.length === 0) {
       return 'conic-gradient(#e2e8f0 0% 100%)';
     }
+    const visible = paymentShare.slice(0, 4);
+    const stops: string[] = [];
     let acc = 0;
-    const stops = paymentShare.slice(0, 4).map((p, idx) => {
+    visible.forEach((p, idx) => {
       const start = acc;
-      const pct = idx === paymentShare.slice(0, 4).length - 1 ? 100 - start : p.percentage;
+      const pct = idx === visible.length - 1 ? 100 - start : p.percentage;
       acc += pct;
-      const color = DONUT_COLORS[idx % DONUT_COLORS.length];
-      return `${color} ${start}% ${acc}%`;
+      const from = Math.min(start, donutSweep);
+      const to = Math.min(acc, donutSweep);
+      if (to > from) {
+        stops.push(`${DONUT_COLORS[idx % DONUT_COLORS.length]} ${from}% ${to}%`);
+      }
     });
+    if (donutSweep < 100) {
+      stops.push(`#e2e8f0 ${donutSweep}% 100%`);
+    }
     return `conic-gradient(${stops.join(', ')})`;
   })();
 
@@ -409,7 +461,10 @@ export function OverviewPage() {
       {/* Left Column (8 cols) */}
       <div className="xl:col-span-8 flex flex-col gap-5">
         {/* Sales Analytics Card */}
-        <section className="bg-white rounded-[24px] p-6 shadow-[0_4px_24px_rgba(20,20,40,0.03)]">
+        <section
+          style={stagger(0)}
+          className="bg-white rounded-[24px] p-6 shadow-[0_4px_24px_rgba(20,20,40,0.03)] animate-fade-in-up"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
               <div className="flex items-center gap-2">
@@ -498,7 +553,7 @@ export function OverviewPage() {
           )}
 
           <div className="h-48 flex items-end justify-between gap-2 sm:gap-3 pt-6 relative">
-            {monthlyBars.map((bar) => {
+            {monthlyBars.map((bar, index) => {
               const isHovered = hoveredMonth === bar.month_num;
               const isPinned = pinnedMonth === bar.month_num;
               const isHighlighted = isHovered || isPinned || (pinnedMonth === null && bar.active);
@@ -511,7 +566,8 @@ export function OverviewPage() {
                   onClick={() =>
                     setPinnedMonth((prev) => (prev === bar.month_num ? null : bar.month_num))
                   }
-                  className="relative flex-1 flex flex-col items-center gap-2 group cursor-pointer select-none"
+                  style={stagger(100 + index * 50)}
+                  className="relative flex-1 flex flex-col items-center gap-2 group cursor-pointer select-none animate-fade-in-up"
                 >
                   {isHovered && (
                     <div className="absolute -top-14 left-1/2 -translate-x-1/2 z-20 bg-[#1c1c1e] text-white text-[10px] rounded-xl px-2.5 py-1.5 shadow-lg whitespace-nowrap pointer-events-none">
@@ -524,14 +580,20 @@ export function OverviewPage() {
 
                   <div className="w-full max-w-[28px] h-36 flex flex-col justify-end gap-1">
                     <div
-                      style={{ height: `${bar.striped}%` }}
-                      className={`w-full rounded-t-lg rounded-b-sm transition-all ${
+                      style={{
+                        height: `${mounted ? bar.striped : 0}%`,
+                        transition: barTransition(100 + index * 50),
+                      }}
+                      className={`w-full rounded-t-lg rounded-b-sm ${
                         isHighlighted ? 'bg-[#dcd6f7]' : 'bg-[#ede9fe]'
                       }`}
                     />
                     <div
-                      style={{ height: `${bar.solid}%` }}
-                      className={`w-full rounded-lg transition-all ${
+                      style={{
+                        height: `${mounted ? bar.solid : 0}%`,
+                        transition: barTransition(100 + index * 50),
+                      }}
+                      className={`w-full rounded-lg ${
                         isPinned
                           ? 'bg-[#1c1c1e]'
                           : isHighlighted
@@ -556,7 +618,10 @@ export function OverviewPage() {
         {/* Middle Row: Donut + Last Activity */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
           {/* Payment Share */}
-          <section className="md:col-span-5 bg-white rounded-[24px] p-6 shadow-[0_4px_24px_rgba(20,20,40,0.03)] flex flex-col justify-between relative">
+          <section
+            style={stagger(100)}
+            className="md:col-span-5 bg-white rounded-[24px] p-6 shadow-[0_4px_24px_rgba(20,20,40,0.03)] flex flex-col justify-between relative animate-fade-in-up"
+          >
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-base font-semibold text-[#1c1c1e]">Metode Bayar</h2>
               <div className="relative">
@@ -588,7 +653,7 @@ export function OverviewPage() {
             <div className="flex items-center justify-center my-2">
               <div
                 style={{ background: donutGradient }}
-                className="w-36 h-36 rounded-full p-[14px] flex items-center justify-center transition-all"
+                className="w-36 h-36 rounded-full p-[14px] flex items-center justify-center"
               >
                 <div className="w-full h-full rounded-full bg-white flex flex-col items-center justify-center text-center px-2">
                   <span className="text-xl font-bold text-[#1c1c1e]">
@@ -614,12 +679,13 @@ export function OverviewPage() {
                   <button
                     key={pm.payment_method_id}
                     type="button"
+                    style={stagger(350 + idx * 80)}
                     onMouseEnter={() => setHoveredPaymentIdx(idx)}
                     onMouseLeave={() => setHoveredPaymentIdx(null)}
                     onClick={() =>
                       setHoveredPaymentIdx((prev) => (prev === idx ? null : idx))
                     }
-                    className={`flex items-center gap-1.5 px-2 py-0.5 rounded-full transition cursor-pointer ${
+                    className={`animate-fade-in-up flex items-center gap-1.5 px-2 py-0.5 rounded-full transition cursor-pointer ${
                       hoveredPaymentIdx === idx
                         ? 'bg-[#F5F6FA] text-[#1c1c1e] font-semibold'
                         : 'hover:text-[#1c1c1e]'
@@ -637,7 +703,10 @@ export function OverviewPage() {
           </section>
 
           {/* Last Activity */}
-          <section className="md:col-span-7 bg-white rounded-[24px] p-6 shadow-[0_4px_24px_rgba(20,20,40,0.03)]">
+          <section
+            style={stagger(200)}
+            className="md:col-span-7 bg-white rounded-[24px] p-6 shadow-[0_4px_24px_rgba(20,20,40,0.03)] animate-fade-in-up"
+          >
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-base font-semibold text-[#1c1c1e]">Aktivitas Terakhir</h2>
               <Link
@@ -691,7 +760,10 @@ export function OverviewPage() {
         </div>
 
         {/* Product Sales Table */}
-        <section className="bg-white rounded-[24px] p-6 shadow-[0_4px_24px_rgba(20,20,40,0.03)]">
+        <section
+          style={stagger(300)}
+          className="bg-white rounded-[24px] p-6 shadow-[0_4px_24px_rgba(20,20,40,0.03)] animate-fade-in-up"
+        >
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-base font-semibold text-[#1c1c1e]">Penjualan Produk</h2>
             <Link
@@ -743,7 +815,10 @@ export function OverviewPage() {
       {/* Right Column (4 cols) */}
       <div className="xl:col-span-4 flex flex-col gap-5">
         {/* Dark Card: Total Customers / Members */}
-        <section className="bg-[#1c1c1e] text-white rounded-[24px] p-6 shadow-[0_10px_30px_rgba(20,20,40,0.12)] relative">
+        <section
+          style={stagger(100)}
+          className="bg-[#1c1c1e] text-white rounded-[24px] p-6 shadow-[0_10px_30px_rgba(20,20,40,0.12)] relative animate-fade-in-up"
+        >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="text-sm text-slate-300">Total Member</span>
@@ -898,7 +973,10 @@ export function OverviewPage() {
         </section>
 
         {/* Lavender Gradient Card: Total Revenue */}
-        <section className="rounded-[24px] p-6 bg-gradient-to-br from-[#7c83db] via-[#9b93e0] to-[#d9c2cb] text-white shadow-[0_4px_24px_rgba(20,20,40,0.05)] relative">
+        <section
+          style={stagger(200)}
+          className="rounded-[24px] p-6 bg-gradient-to-br from-[#7c83db] via-[#9b93e0] to-[#d9c2cb] text-white shadow-[0_4px_24px_rgba(20,20,40,0.05)] relative animate-fade-in-up"
+        >
           <div className="flex items-center justify-between">
             <span className="text-sm text-white/90">Total Omzet (Bulan Ini)</span>
 
@@ -1016,8 +1094,11 @@ export function OverviewPage() {
                   onMouseEnter={() => setHoveredDayIdx(i)}
                   onMouseLeave={() => setHoveredDayIdx(null)}
                   onClick={() => setPinnedDayIdx((prev) => (prev === i ? null : i))}
-                  style={{ height: `${d.height}%` }}
-                  className={`relative flex-1 rounded-md transition-all cursor-pointer ${
+                  style={{
+                    height: `${mounted ? d.height : 0}%`,
+                    transition: barTransition(300 + i * 50),
+                  }}
+                  className={`relative flex-1 rounded-md cursor-pointer ${
                     isDayActive ? 'bg-[#1c1c1e]' : 'bg-white/85 hover:bg-white'
                   }`}
                 >
@@ -1039,7 +1120,10 @@ export function OverviewPage() {
         </section>
 
         {/* Soft Peach Gradient Card: Total Orders */}
-        <section className="rounded-[24px] p-6 bg-gradient-to-br from-[#fbf9f7] via-[#f5eae3] to-[#ead9d2] text-[#1c1c1e] shadow-[0_4px_24px_rgba(20,20,40,0.04)] relative">
+        <section
+          style={stagger(300)}
+          className="rounded-[24px] p-6 bg-gradient-to-br from-[#fbf9f7] via-[#f5eae3] to-[#ead9d2] text-[#1c1c1e] shadow-[0_4px_24px_rgba(20,20,40,0.04)] relative animate-fade-in-up"
+        >
           <div className="flex items-center justify-between">
             <span className="text-sm text-slate-600">Total Transaksi (Bulan Ini)</span>
 
@@ -1110,7 +1194,8 @@ export function OverviewPage() {
         <button
           type="button"
           onClick={handleExportStats}
-          className="w-full h-13 rounded-[20px] bg-[#1c1c1e] hover:bg-black text-white text-sm font-medium flex items-center justify-center gap-2 shadow-[0_8px_20px_rgba(20,20,40,0.12)] transition cursor-pointer"
+          style={stagger(400)}
+          className="animate-fade-in-up w-full h-13 rounded-[20px] bg-[#1c1c1e] hover:bg-black text-white text-sm font-medium flex items-center justify-center gap-2 shadow-[0_8px_20px_rgba(20,20,40,0.12)] transition cursor-pointer"
         >
           <Download className="w-4 h-4" />
           Export Statistik
