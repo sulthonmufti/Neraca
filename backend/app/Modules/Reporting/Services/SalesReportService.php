@@ -30,7 +30,7 @@ class SalesReportService
             ->where('tenant_id', $tenantId)
             ->where('status', 'completed')
             ->whereBetween('sold_at', [$start, $end])
-            ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId));
+            ->when($outletId, fn($q) => $q->where('outlet_id', $outletId));
 
         $salesStats = (clone $salesQuery)
             ->selectRaw('
@@ -50,7 +50,7 @@ class SalesReportService
             ->where('sales.tenant_id', $tenantId)
             ->where('sales.status', 'completed')
             ->whereBetween('sales.sold_at', [$start, $end])
-            ->when($outletId, fn ($q) => $q->where('sales.outlet_id', $outletId))
+            ->when($outletId, fn($q) => $q->where('sales.outlet_id', $outletId))
             ->selectRaw('COALESCE(SUM(ROUND(sale_items.qty * sale_items.cost_snapshot)), 0) as total_cogs')
             ->value('total_cogs');
 
@@ -59,7 +59,7 @@ class SalesReportService
             ->join('sales', 'sales.id', '=', 'sale_returns.sale_id')
             ->where('sales.tenant_id', $tenantId)
             ->whereBetween('sale_returns.created_at', [$start, $end])
-            ->when($outletId, fn ($q) => $q->where('sales.outlet_id', $outletId))
+            ->when($outletId, fn($q) => $q->where('sales.outlet_id', $outletId))
             ->sum('sale_returns.refund_total');
 
         //Hitung jumlah transaksi yang di-void pada periode tersebut
@@ -67,7 +67,7 @@ class SalesReportService
             ->where('tenant_id', $tenantId)
             ->where('status', 'voided')
             ->whereBetween('sold_at', [$start, $end])
-            ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId))
+            ->when($outletId, fn($q) => $q->where('outlet_id', $outletId))
             ->count();
 
         $grossSales = (int) ($salesStats->gross_sales ?? 0);
@@ -123,7 +123,7 @@ class SalesReportService
             ->where('sales.tenant_id', $tenantId)
             ->where('sales.status', 'completed')
             ->whereBetween('sales.sold_at', [$start, $end])
-            ->when($outletId, fn ($q) => $q->where('sales.outlet_id', $outletId))
+            ->when($outletId, fn($q) => $q->where('sales.outlet_id', $outletId))
             ->selectRaw('
                 sale_items.variant_id,
                 sale_items.sku_snapshot as sku,
@@ -151,7 +151,7 @@ class SalesReportService
             ->where('sales.status', 'completed')
             ->where('sale_payments.status', 'paid')
             ->whereBetween('sales.sold_at', [$start, $end])
-            ->when($outletId, fn ($q) => $q->where('sales.outlet_id', $outletId))
+            ->when($outletId, fn($q) => $q->where('sales.outlet_id', $outletId))
             ->selectRaw('
                 payment_methods.id as payment_method_id,
                 payment_methods.code,
@@ -176,7 +176,7 @@ class SalesReportService
             ->where('sales.tenant_id', $tenantId)
             ->where('sales.status', 'completed')
             ->whereBetween('sales.sold_at', [$start, $end])
-            ->when($outletId, fn ($q) => $q->where('sales.outlet_id', $outletId))
+            ->when($outletId, fn($q) => $q->where('sales.outlet_id', $outletId))
             ->selectRaw('
                 users.id as cashier_id,
                 users.name as cashier_name,
@@ -236,7 +236,7 @@ class SalesReportService
         $existing = DB::table('settings')
             ->where('tenant_id', $tenantId)
             ->where('key', 'monthly_sales_target')
-            ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId), fn ($q) => $q->whereNull('outlet_id'))
+            ->when($outletId, fn($q) => $q->where('outlet_id', $outletId), fn($q) => $q->whereNull('outlet_id'))
             ->first();
 
         $now = Carbon::now('Asia/Jakarta');
@@ -284,7 +284,7 @@ class SalesReportService
             ->where('tenant_id', $tenantId)
             ->where('status', 'completed')
             ->whereBetween('sold_at', [$yearStart, $yearEnd])
-            ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId))
+            ->when($outletId, fn($q) => $q->where('outlet_id', $outletId))
             ->selectRaw("
                 EXTRACT(MONTH FROM (sold_at AT TIME ZONE 'Asia/Jakarta'))::int as month_num,
                 COUNT(id) as transactions_count,
@@ -298,7 +298,7 @@ class SalesReportService
         $historicalMonths = DB::table('sales')
             ->where('tenant_id', $tenantId)
             ->where('status', 'completed')
-            ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId))
+            ->when($outletId, fn($q) => $q->where('outlet_id', $outletId))
             ->selectRaw("
                 TO_CHAR(sold_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM') as ym,
                 COALESCE(SUM(grand_total), 0) as month_rev
@@ -394,7 +394,7 @@ class SalesReportService
             ->leftJoin('members', 'members.id', '=', 'sales.member_id')
             ->where('sales.tenant_id', $tenantId)
             ->whereIn('sales.status', ['completed', 'voided'])
-            ->when($outletId, fn ($q) => $q->where('sales.outlet_id', $outletId))
+            ->when($outletId, fn($q) => $q->where('sales.outlet_id', $outletId))
             ->orderByDesc('sales.sold_at')
             ->limit(5)
             ->get([
@@ -421,7 +421,7 @@ class SalesReportService
         $recentReturns = DB::table('sale_returns')
             ->join('sales', 'sales.id', '=', 'sale_returns.sale_id')
             ->where('sales.tenant_id', $tenantId)
-            ->when($outletId, fn ($q) => $q->where('sales.outlet_id', $outletId))
+            ->when($outletId, fn($q) => $q->where('sales.outlet_id', $outletId))
             ->orderByDesc('sale_returns.created_at')
             ->limit(5)
             ->get([
@@ -454,7 +454,7 @@ class SalesReportService
             ->where('sales.tenant_id', $tenantId)
             ->where('sales.status', 'completed')
             ->whereBetween('sales.sold_at', [$yearStart, $yearEnd])
-            ->when($outletId, fn ($q) => $q->where('sales.outlet_id', $outletId))
+            ->when($outletId, fn($q) => $q->where('sales.outlet_id', $outletId))
             ->selectRaw('
                 sale_items.variant_id,
                 sale_items.name_snapshot as name,
@@ -471,7 +471,7 @@ class SalesReportService
         $variantIds = $topProductsRaw->pluck('variant_id')->filter()->unique()->all();
         $stocksByVariant = DB::table('stock_levels')
             ->whereIn('variant_id', $variantIds)
-            ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId))
+            ->when($outletId, fn($q) => $q->where('outlet_id', $outletId))
             ->selectRaw('variant_id, COALESCE(SUM(qty), 0) as total_stock')
             ->groupBy('variant_id')
             ->pluck('total_stock', 'variant_id');
@@ -496,12 +496,14 @@ class SalesReportService
             ->where('tenant_id', $tenantId)
             ->where('status', 'completed')
             ->whereBetween('sold_at', [$thisMonthStart, $thisMonthEnd])
-            ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId))
+            ->when($outletId, fn($q) => $q->where('outlet_id', $outletId))
             ->selectRaw('
                 COUNT(id) as tx_count,
                 COALESCE(SUM(grand_total), 0) as revenue,
                 COUNT(CASE WHEN member_id IS NOT NULL THEN 1 END) as member_tx_count,
-                COUNT(CASE WHEN member_id IS NULL THEN 1 END) as general_tx_count
+                COUNT(CASE WHEN member_id IS NULL THEN 1 END) as general_tx_count,
+                COALESCE(SUM(CASE WHEN member_id IS NOT NULL THEN grand_total ELSE 0 END), 0) as member_revenue,
+                COALESCE(SUM(CASE WHEN member_id IS NULL THEN grand_total ELSE 0 END), 0) as general_revenue
             ')
             ->first();
 
@@ -509,7 +511,7 @@ class SalesReportService
             ->where('tenant_id', $tenantId)
             ->where('status', 'completed')
             ->whereBetween('sold_at', [$lastMonthStart, $lastMonthEnd])
-            ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId))
+            ->when($outletId, fn($q) => $q->where('outlet_id', $outletId))
             ->selectRaw('
                 COUNT(id) as tx_count,
                 COALESCE(SUM(grand_total), 0) as revenue,
@@ -549,53 +551,76 @@ class SalesReportService
 
         $memberTxCount = (int) ($thisMonthStats->member_tx_count ?? 0);
         $generalTxCount = (int) ($thisMonthStats->general_tx_count ?? 0);
+        $memberRev = (int) ($thisMonthStats->member_revenue ?? 0);
+        $generalRev = (int) ($thisMonthStats->general_revenue ?? 0);
+
+        // Data rasio sepanjang tahun terpilih (untuk opsi switch di menu titik tiga)
+        $yearRatio = DB::table('sales')
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'completed')
+            ->whereBetween('sold_at', [$yearStart, $yearEnd])
+            ->when($outletId, fn($q) => $q->where('outlet_id', $outletId))
+            ->selectRaw('
+                COUNT(CASE WHEN member_id IS NOT NULL THEN 1 END) as member_tx_count,
+                COUNT(CASE WHEN member_id IS NULL THEN 1 END) as general_tx_count,
+                COALESCE(SUM(CASE WHEN member_id IS NOT NULL THEN grand_total ELSE 0 END), 0) as member_revenue,
+                COALESCE(SUM(CASE WHEN member_id IS NULL THEN grand_total ELSE 0 END), 0) as general_revenue
+            ')
+            ->first();
+
+        $yearMemberTx = (int) ($yearRatio->member_tx_count ?? 0);
+        $yearGeneralTx = (int) ($yearRatio->general_tx_count ?? 0);
+        $yearMemberRev = (int) ($yearRatio->member_revenue ?? 0);
+        $yearGeneralRev = (int) ($yearRatio->general_revenue ?? 0);
 
         if ($thisMonthTx === 0) {
-            $yearRatio = DB::table('sales')
-                ->where('tenant_id', $tenantId)
-                ->where('status', 'completed')
-                ->whereBetween('sold_at', [$yearStart, $yearEnd])
-                ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId))
-                ->selectRaw('
-                    COUNT(CASE WHEN member_id IS NOT NULL THEN 1 END) as member_tx_count,
-                    COUNT(CASE WHEN member_id IS NULL THEN 1 END) as general_tx_count
-                ')
-                ->first();
-            $memberTxCount = (int) ($yearRatio->member_tx_count ?? 0);
-            $generalTxCount = (int) ($yearRatio->general_tx_count ?? 0);
+            $memberTxCount = $yearMemberTx;
+            $generalTxCount = $yearGeneralTx;
+            $memberRev = $yearMemberRev;
+            $generalRev = $yearGeneralRev;
         }
 
         $totalRatioTx = $memberTxCount + $generalTxCount;
         $memberSharePct = $totalRatioTx > 0 ? (int) round(($memberTxCount / $totalRatioTx) * 100) : 0;
         $generalSharePct = $totalRatioTx > 0 ? (100 - $memberSharePct) : 100;
 
+        $totalYearRatioTx = $yearMemberTx + $yearGeneralTx;
+        $yearMemberSharePct = $totalYearRatioTx > 0 ? (int) round(($yearMemberTx / $totalYearRatioTx) * 100) : 0;
+        $yearGeneralSharePct = $totalYearRatioTx > 0 ? (100 - $yearMemberSharePct) : 100;
+
+        // Mini Bar 7 Hari Terakhir (Omzet + Jumlah Transaksi per hari)
         $sevenDaysStart = $now->copy()->subDays(6)->startOfDay();
         $sevenDaysRaw = DB::table('sales')
             ->where('tenant_id', $tenantId)
             ->where('status', 'completed')
             ->whereBetween('sold_at', [$sevenDaysStart, $now->copy()->endOfDay()])
-            ->when($outletId, fn ($q) => $q->where('outlet_id', $outletId))
+            ->when($outletId, fn($q) => $q->where('outlet_id', $outletId))
             ->selectRaw("
                 DATE(sold_at AT TIME ZONE 'Asia/Jakarta') as sale_date,
+                COUNT(id) as tx_count,
                 COALESCE(SUM(grand_total), 0) as revenue
             ")
             ->groupByRaw("DATE(sold_at AT TIME ZONE 'Asia/Jakarta')")
-            ->pluck('revenue', 'sale_date');
+            ->get()
+            ->keyBy('sale_date');
 
-        $max7DayRev = (int) ($sevenDaysRaw->max() ?? 0);
+        $max7DayRev = (int) ($sevenDaysRaw->max('revenue') ?? 0);
         $last7Days = [];
         for ($i = 6; $i >= 0; $i--) {
             $d = $now->copy()->subDays($i);
             $dStr = $d->toDateString();
-            $rev = (int) ($sevenDaysRaw[$dStr] ?? 0);
+            $dayRow = $sevenDaysRaw->get($dStr);
+            $rev = (int) ($dayRow->revenue ?? 0);
+            $txCnt = (int) ($dayRow->tx_count ?? 0);
             $height = $max7DayRev > 0
-                ? ($rev > 0 ? max(20, (int) round(($rev / $max7DayRev) * 100)) : 12)
+                ? ($rev > 0 ? max(22, (int) round(($rev / $max7DayRev) * 100)) : 12)
                 : 25;
 
             $last7Days[] = [
                 'date' => $dStr,
                 'label' => $d->format('d M'),
                 'revenue' => $rev,
+                'transactions_count' => $txCnt,
                 'height' => $height,
                 'is_peak' => ($max7DayRev > 0 && $rev === $max7DayRev),
             ];
@@ -626,9 +651,18 @@ class SalesReportService
                     'total_members' => $totalMembers,
                     'growth_pct' => $memberGrowthPct,
                     'last_month_member_tx' => (int) ($lastMonthStats->member_tx_count ?? 0),
-                    'this_month_member_tx' => (int) ($thisMonthStats->member_tx_count ?? 0),
+                    'this_month_member_tx' => $memberTxCount,
+                    'this_month_general_tx' => $generalTxCount,
+                    'this_month_member_rev' => $memberRev,
+                    'this_month_general_rev' => $generalRev,
                     'member_share_pct' => $memberSharePct,
                     'general_share_pct' => $generalSharePct,
+                    'year_member_tx' => $yearMemberTx,
+                    'year_general_tx' => $yearGeneralTx,
+                    'year_member_rev' => $yearMemberRev,
+                    'year_general_rev' => $yearGeneralRev,
+                    'year_member_share_pct' => $yearMemberSharePct,
+                    'year_general_share_pct' => $yearGeneralSharePct,
                 ],
                 'revenue' => [
                     'this_month' => $thisMonthRev,
