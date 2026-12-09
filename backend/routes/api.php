@@ -12,6 +12,7 @@ use App\Modules\Member\Http\Controllers\MemberController;
 use App\Modules\Reporting\Http\Controllers\ReportController;
 use App\Modules\Catalog\Http\Controllers\PosCatalogController;
 use App\Modules\Catalog\Http\Controllers\CatalogManagementController;
+use App\Modules\Core\Http\Controllers\CoreController;
 
 // Route Publik (Tanpa Token)
 Route::prefix('v1')->group(function () {
@@ -91,4 +92,27 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
     Route::post('/catalog/products', [CatalogManagementController::class, 'storeProduct']);
     Route::put('/catalog/products/{id}', [CatalogManagementController::class, 'updateProduct']);
     Route::delete('/catalog/products/{id}', [CatalogManagementController::class, 'destroyProduct']);
+
+    // Endpoint Core, Bootstrap & Pengaturan (Settings)
+    Route::get('/bootstrap', [CoreController::class, 'bootstrap']);
+
+    Route::get('/core/outlets', [CoreController::class, 'listOutlets']);
+    Route::put('/core/outlets/{id}', [CoreController::class, 'updateOutlet']);
+    Route::get('/core/outlets/{outletId}/modules', [CoreController::class, 'listOutletModules']);
+    Route::put('/core/outlets/{outletId}/modules', [CoreController::class, 'updateOutletModule']);
+
+    Route::get('/core/roles', [CoreController::class, 'listRoles']);
+    Route::get('/core/users', [CoreController::class, 'listUsers']);
+    Route::post('/core/users', [CoreController::class, 'storeUser']);
+    Route::put('/core/users/{id}', [CoreController::class, 'updateUser']);
+    Route::delete('/core/users/{id}', [CoreController::class, 'destroyUser']);
+
+    Route::get('/core/taxes', [CoreController::class, 'listTaxes']);
+    Route::post('/core/taxes', [CoreController::class, 'storeTax']);
+    Route::put('/core/taxes/{id}', [CoreController::class, 'updateTax']);
+    Route::delete('/core/taxes/{id}', [CoreController::class, 'destroyTax']);
+
+    Route::get('/core/payment-methods', [CoreController::class, 'listPaymentMethods']);
+    Route::post('/core/payment-methods', [CoreController::class, 'storePaymentMethod']);
+    Route::put('/core/payment-methods/{id}', [CoreController::class, 'updatePaymentMethod']);
 });

@@ -1,0 +1,428 @@
+<?php
+
+namespace App\Modules\Core\Http\Controllers;
+
+use App\Http\Controllers\Controller;
+use App\Models\User;
+use App\Modules\Core\Models\Outlet;
+use App\Modules\Core\Models\OutletModule;
+use App\Modules\Core\Models\PaymentMethod;
+use App\Modules\Core\Models\Tax;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rule;
+use Spatie\Permission\Models\Role;
+
+class CoreController extends Controller
+{
+    public function bootstrap(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $tenantId = $user->tenant_id;
+        $requestedOutletId = $request->query('outlet_id') ? (int) $request->query('outlet_id') : null;
+
+        $outlet = $requestedOutletId
+            ? Outlet::where('tenant_id', $tenantId)->find($requestedOutletId)
+            : ($user->outlets()->wherePivot('is_default', true)->first() ?? $user->outlets()->first());
+
+        $modules = $outlet
+            ? OutletModule::where('outlet_id', $outlet->id)
+                ->pluck('is_enabled', 'module_key')
+                ->toArray()
+            : [];
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'user' => [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'tenant_id' => $user->tenant_id,
+                    'outlet_id' => $outlet?->id ?? 1,
+                    'roles' => $user->getRoleNames()->values()->all(),
+                    'permissions' => $user->getAllPermissions()->pluck('name')->values()->all(),
+                ],
+                'outlet' => $outlet,
+                'modules' => $modules,
+            ],
+        ]);
+    }
+
+    // 1. OUTLET & HEADER/FOOTER STRUK
+    public function listOutlets(Request $request): JsonResponse
+    {
+        $outlets = Outlet::where('tenant_id', $request->user()->tenant_id)
+            ->orderBy('id')
+            ->get();
+
+        return response()->json(['success' => true, 'data' => $outlets]);
+    }
+
+    public function updateOutlet(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $outlet = Outlet::where('tenant_id', $tenantId)->findOrFail($id);
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:150',
+            'address' => 'nullable|string|max:500',
+            'phone' => 'nullable|string|max:30',
+            'npwp' => 'nullable|string|max:50',
+            'receipt_header' => 'nullable|string|max:500',
+            'receipt_footer' => 'nullable|string|max:500',
+            'is_active' => 'sometimes|boolean',
+        ]);
+
+        $outlet->update($validated);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Profil outlet & pengaturan struk berhasil diperbarui.',
+            'data' => $outlet,
+        ]);
+    }
+
+    // 2. SAKLAR MODUL OUTLET (cafe, canteen, koperasi)
+    public function listOutletModules(Request $request, int $outletId): JsonResponse
+    {
+        $outlet = Outlet::where('tenant_id', $request->user()->tenant_id)->findOrFail($outletId);
+        $existing = OutletModule::where('outlet_id', $outlet->id)->get()->keyBy('module_key');
+
+        $definitions = [
+            [
+                'module_key' => 'cafe',
+                'label' => 'Modul Kafe',
+                'description' => 'Denah meja, modifier menu, resep bahan baku, dan Kitchen Order Ticket (KOT).',
+            ],
+            [
+                'module_key' => 'canteen',
+                'label' => 'Modul Kantin',
+                'description' => 'Menu harian dengan batas porsi, pre-order jam makan, dan nomor antrean.',
+            ],
+            [
+                'module_key' => 'koperasi',
+                'label' => 'Modul Koperasi',
+                'description' => 'Simpanan anggota, harga khusus anggota, dan perhitungan pembagian SHU.',
+            ],
+        ];
+
+        $data = collect($definitions)->map(function ($def) use ($existing) {
+            $row = $existing->get($def['module_key']);
+            return array_merge($def, [
+                'is_enabled' => (bool) ($row?->is_enabled ?? false),
+            ]);
+        });
+
+        return response()->json(['success' => true, 'data' => $data]);
+    }
+
+    public function updateOutletModule(Request $request, int $outletId): JsonResponse
+    {
+        $outlet = Outlet::where('tenant_id', $request->user()->tenant_id)->findOrFail($outletId);
+
+        $validated = $request->validate([
+            'module_key' => 'required|in:cafe,canteen,koperasi',
+            'is_enabled' => 'required|boolean',
+        ]);
+
+        $module = OutletModule::updateOrCreate(
+            ['outlet_id' => $outlet->id, 'module_key' => $validated['module_key']],
+            ['is_enabled' => $validated['is_enabled']]
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Status modul berhasil diperbarui.',
+            'data' => $module,
+        ]);
+    }
+
+    // 3. MANAJEMEN PENGGUNA, ROLE & PIN KASIR
+    public function listRoles(): JsonResponse
+    {
+        $roles = Role::where('guard_name', 'web')
+            ->with('permissions:id,name')
+            ->orderBy('id')
+            ->get()
+            ->map(fn ($r) => [
+                'id' => $r->id,
+                'name' => $r->name,
+                'permissions' => $r->permissions->pluck('name')->values()->all(),
+            ]);
+
+        return response()->json(['success' => true, 'data' => $roles]);
+    }
+
+    public function listUsers(Request $request): JsonResponse
+    {
+        $users = User::with(['roles', 'outlets'])
+            ->where('tenant_id', $request->user()->tenant_id)
+            ->orderBy('id')
+            ->get()
+            ->map(fn ($u) => [
+                'id' => $u->id,
+                'name' => $u->name,
+                'email' => $u->email,
+                'is_active' => (bool) $u->is_active,
+                'has_pin' => !empty($u->pin_hash),
+                'role' => $u->getRoleNames()->first() ?? 'kasir',
+                'outlet_ids' => $u->outlets->pluck('id')->values()->all(),
+                'last_login_at' => $u->last_login_at,
+            ]);
+
+        return response()->json(['success' => true, 'data' => $users]);
+    }
+
+    public function storeUser(Request $request): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:150',
+            'email' => 'required|email|max:150|unique:users,email',
+            'password' => 'required|string|min:6',
+            'pin' => 'nullable|digits:6',
+            'role' => 'required|in:admin,manager,supervisor,kasir',
+            'outlet_id' => [
+                'nullable',
+                Rule::exists('outlets', 'id')->where('tenant_id', $tenantId),
+            ],
+            'is_active' => 'sometimes|boolean',
+        ]);
+
+        $user = User::create([
+            'tenant_id' => $tenantId,
+            'name' => $validated['name'],
+            'email' => $validated['email'],
+            'password' => $validated['password'],
+            'pin_hash' => !empty($validated['pin']) ? Hash::make($validated['pin']) : null,
+            'is_active' => $validated['is_active'] ?? true,
+        ]);
+
+        $role = Role::where('name', $validated['role'])->where('guard_name', 'web')->first();
+        if ($role) {
+            $user->syncRoles([$role]);
+        }
+
+        $outletId = $validated['outlet_id']
+            ?? Outlet::where('tenant_id', $tenantId)->value('id');
+        if ($outletId) {
+            $user->outlets()->sync([$outletId => ['is_default' => true]]);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Pengguna baru berhasil ditambahkan.',
+            'data' => $user,
+        ], 201);
+    }
+
+    public function updateUser(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $user = User::where('tenant_id', $tenantId)->findOrFail($id);
+
+        $validated = $request->validate([
+            'name' => 'sometimes|required|string|max:150',
+            'email' => [
+                'sometimes',
+                'required',
+                'email',
+                'max:150',
+                Rule::unique('users', 'email')->ignore($user->id),
+            ],
+            'password' => 'nullable|string|min:6',
+            'pin' => 'nullable|digits:6',
+            'role' => 'sometimes|required|in:admin,manager,supervisor,kasir',
+            'is_active' => 'sometimes|boolean',
+        ]);
+
+        // Cegah admin menonaktifkan dirinya sendiri
+        if (
+            array_key_exists('is_active', $validated)
+            && !$validated['is_active']
+            && $user->id === $request->user()->id
+        ) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Anda tidak dapat menonaktifkan akun yang sedang dipakai login.',
+            ], 422);
+        }
+
+        $updateData = collect($validated)->only(['name', 'email', 'is_active'])->toArray();
+
+        if (!empty($validated['password'])) {
+            $updateData['password'] = $validated['password'];
+        }
+        if (!empty($validated['pin'])) {
+            $updateData['pin_hash'] = Hash::make($validated['pin']);
+        }
+
+        $user->update($updateData);
+
+        if (!empty($validated['role'])) {
+            $role = Role::where('name', $validated['role'])->where('guard_name', 'web')->first();
+            if ($role) {
+                $user->syncRoles([$role]);
+            }
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Data pengguna berhasil diperbarui.',
+            'data' => $user,
+        ]);
+    }
+
+    public function destroyUser(Request $request, int $id): JsonResponse
+    {
+        $user = User::where('tenant_id', $request->user()->tenant_id)->findOrFail($id);
+
+        if ($user->id === $request->user()->id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Anda tidak dapat menghapus akun sendiri.',
+            ], 422);
+        }
+
+        $user->update(['is_active' => false]);
+        $user->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Pengguna berhasil dihapus.',
+        ]);
+    }
+
+    // 4. PAJAK & SERVICE CHARGE (taxes)
+    public function listTaxes(Request $request): JsonResponse
+    {
+        $taxes = Tax::where('tenant_id', $request->user()->tenant_id)
+            ->orderBy('id')
+            ->get();
+
+        return response()->json(['success' => true, 'data' => $taxes]);
+    }
+
+    public function storeTax(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'name' => 'required|string|max:100',
+            'kind' => 'required|in:tax,service',
+            'rate_percent' => 'required|numeric|min:0|max:100',
+            'is_inclusive' => 'sometimes|boolean',
+            'is_active' => 'sometimes|boolean',
+        ]);
+
+        $tax = Tax::create(array_merge($validated, [
+            'tenant_id' => $request->user()->tenant_id,
+            'is_inclusive' => $validated['is_inclusive'] ?? false,
+            'is_active' => $validated['is_active'] ?? true,
+        ]));
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Pajak / biaya layanan berhasil ditambahkan.',
+            'data' => $tax,
+        ], 201);
+    }
+
+    public function updateTax(Request $request, int $id): JsonResponse
+    {
+        $tax = Tax::where('tenant_id', $request->user()->tenant_id)->findOrFail($id);
+
+        $validated = $request->validate([
+            'name' => 'sometimes|required|string|max:100',
+            'kind' => 'sometimes|required|in:tax,service',
+            'rate_percent' => 'sometimes|required|numeric|min:0|max:100',
+            'is_inclusive' => 'sometimes|boolean',
+            'is_active' => 'sometimes|boolean',
+        ]);
+
+        $tax->update($validated);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Pajak / biaya layanan berhasil diperbarui.',
+            'data' => $tax,
+        ]);
+    }
+
+    public function destroyTax(Request $request, int $id): JsonResponse
+    {
+        $tax = Tax::where('tenant_id', $request->user()->tenant_id)->findOrFail($id);
+        $tax->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Pajak / biaya layanan berhasil dihapus.',
+        ]);
+    }
+
+    // 5. METODE PEMBAYARAN (payment_methods)
+    public function listPaymentMethods(Request $request): JsonResponse
+    {
+        $methods = PaymentMethod::where('tenant_id', $request->user()->tenant_id)
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get();
+
+        return response()->json(['success' => true, 'data' => $methods]);
+    }
+
+    public function storePaymentMethod(Request $request): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+
+        $validated = $request->validate([
+            'code' => [
+                'required',
+                'string',
+                'max:50',
+                Rule::unique('payment_methods', 'code')->where('tenant_id', $tenantId),
+            ],
+            'name' => 'required|string|max:100',
+            'type' => 'required|in:cash,qris,transfer,card,member_balance,member_credit',
+            'sort_order' => 'sometimes|integer|min:0',
+            'is_active' => 'sometimes|boolean',
+        ]);
+
+        $method = PaymentMethod::create([
+            'tenant_id' => $tenantId,
+            'code' => strtoupper(trim($validated['code'])),
+            'name' => trim($validated['name']),
+            'type' => $validated['type'],
+            'sort_order' => $validated['sort_order'] ?? 10,
+            'is_active' => $validated['is_active'] ?? true,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Metode pembayaran berhasil ditambahkan.',
+            'data' => $method,
+        ], 201);
+    }
+
+    public function updatePaymentMethod(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $method = PaymentMethod::where('tenant_id', $tenantId)->findOrFail($id);
+
+        $validated = $request->validate([
+            'name' => 'sometimes|required|string|max:100',
+            'type' => 'sometimes|required|in:cash,qris,transfer,card,member_balance,member_credit',
+            'sort_order' => 'sometimes|integer|min:0',
+            'is_active' => 'sometimes|boolean',
+        ]);
+
+        $method->update($validated);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Metode pembayaran berhasil diperbarui.',
+            'data' => $method,
+        ]);
+    }
+}
