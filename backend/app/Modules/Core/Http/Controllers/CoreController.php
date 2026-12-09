@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Spatie\Permission\Models\Role;
+use Spatie\Activitylog\Models\Activity;
 
 class CoreController extends Controller
 {
@@ -423,6 +424,40 @@ class CoreController extends Controller
             'success' => true,
             'message' => 'Metode pembayaran berhasil diperbarui.',
             'data' => $method,
+        ]);
+    }
+    public function listAuditLogs(Request $request): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $search = trim((string) $request->query('search', ''));
+        $logName = trim((string) $request->query('log_name', ''));
+
+        $tenantUserIds = User::withTrashed()
+            ->where('tenant_id', $tenantId)
+            ->pluck('id');
+
+        $logs = Activity::query()
+            ->with('causer:id,name,email')
+            ->whereIn('causer_id', $tenantUserIds)
+            ->when($logName !== '', fn ($q) => $q->where('log_name', $logName))
+            ->when($search !== '', function ($q) use ($search) {
+                $q->where('description', 'ilike', "%{$search}%");
+            })
+            ->orderByDesc('created_at')
+            ->limit(100)
+            ->get()
+            ->map(fn ($log) => [
+                'id' => $log->id,
+                'log_name' => $log->log_name,
+                'description' => $log->description,
+                'causer_name' => $log->causer?->name ?? 'Sistem',
+                'properties' => $log->properties,
+                'created_at' => $log->created_at,
+            ]);
+
+        return response()->json([
+            'success' => true,
+            'data' => $logs,
         ]);
     }
 }

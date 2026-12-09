@@ -115,4 +115,66 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
     Route::get('/core/payment-methods', [CoreController::class, 'listPaymentMethods']);
     Route::post('/core/payment-methods', [CoreController::class, 'storePaymentMethod']);
     Route::put('/core/payment-methods/{id}', [CoreController::class, 'updatePaymentMethod']);
+
+    // Core & Pengaturan (Khusus settings.manage)
+    Route::middleware(['permission:settings.manage'])->group(function () {
+        Route::get('/core/outlets', [CoreController::class, 'listOutlets']);
+        Route::put('/core/outlets/{id}', [CoreController::class, 'updateOutlet']);
+        Route::get('/core/outlets/{outletId}/modules', [CoreController::class, 'listOutletModules']);
+        Route::put('/core/outlets/{outletId}/modules', [CoreController::class, 'updateOutletModule']);
+
+        Route::get('/core/roles', [CoreController::class, 'listRoles']);
+        Route::get('/core/users', [CoreController::class, 'listUsers']);
+        Route::post('/core/users', [CoreController::class, 'storeUser']);
+        Route::put('/core/users/{id}', [CoreController::class, 'updateUser']);
+        Route::delete('/core/users/{id}', [CoreController::class, 'destroyUser']);
+
+        Route::get('/core/taxes', [CoreController::class, 'listTaxes']);
+        Route::post('/core/taxes', [CoreController::class, 'storeTax']);
+        Route::put('/core/taxes/{id}', [CoreController::class, 'updateTax']);
+        Route::delete('/core/taxes/{id}', [CoreController::class, 'destroyTax']);
+
+        Route::get('/core/payment-methods', [CoreController::class, 'listPaymentMethods']);
+        Route::post('/core/payment-methods', [CoreController::class, 'storePaymentMethod']);
+        Route::put('/core/payment-methods/{id}', [CoreController::class, 'updatePaymentMethod']);
+
+        Route::get('/core/audit-logs', [CoreController::class, 'listAuditLogs']);
+    });
+
+    // Katalog CRUD (Khusus catalog.manage)
+    Route::middleware(['permission:catalog.manage'])->group(function () {
+        Route::get('/catalog/categories', [CatalogManagementController::class, 'listCategories']);
+        Route::post('/catalog/categories', [CatalogManagementController::class, 'storeCategory']);
+        Route::put('/catalog/categories/{id}', [CatalogManagementController::class, 'updateCategory']);
+        Route::delete('/catalog/categories/{id}', [CatalogManagementController::class, 'destroyCategory']);
+        Route::get('/catalog/units', [CatalogManagementController::class, 'listUnits']);
+        Route::post('/catalog/units', [CatalogManagementController::class, 'storeUnit']);
+        Route::delete('/catalog/units/{id}', [CatalogManagementController::class, 'destroyUnit']);
+        Route::get('/catalog/products', [CatalogManagementController::class, 'listProducts']);
+        Route::post('/catalog/products', [CatalogManagementController::class, 'storeProduct']);
+        Route::put('/catalog/products/{id}', [CatalogManagementController::class, 'updateProduct']);
+        Route::delete('/catalog/products/{id}', [CatalogManagementController::class, 'destroyProduct']);
+    });
+
+    // Inventory (Khusus inventory.manage)
+    Route::middleware(['permission:inventory.manage'])->group(function () {
+        Route::get('/suppliers', [SupplierController::class, 'index']);
+        Route::post('/suppliers', [SupplierController::class, 'store']);
+        Route::get('/inventory/goods-receipts', [GoodsReceiptController::class, 'index']);
+        Route::post('/inventory/goods-receipts', [GoodsReceiptController::class, 'store']);
+        Route::get('/inventory/stock-opnames', [StockOpnameController::class, 'index']);
+        Route::post('/inventory/stock-opnames', [StockOpnameController::class, 'store']);
+        Route::get('/inventory/stocks', [StockLevelController::class, 'index']);
+        Route::put('/inventory/stocks/reorder-point', [StockLevelController::class, 'updateReorderPoint']);
+    });
+
+    // Laporan (Khusus report.view)
+    Route::middleware(['permission:report.view'])->group(function () {
+        Route::get('/reports/overview', [ReportController::class, 'overview']);
+        Route::put('/reports/overview/target', [ReportController::class, 'updateTarget']);
+        Route::get('/reports/sales/summary', [ReportController::class, 'summary']);
+        Route::get('/reports/sales/by-product', [ReportController::class, 'byProduct']);
+        Route::get('/reports/sales/by-payment-method', [ReportController::class, 'byPaymentMethod']);
+        Route::get('/reports/sales/by-cashier', [ReportController::class, 'byCashier']);
+    });
 });

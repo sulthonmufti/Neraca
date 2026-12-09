@@ -207,6 +207,18 @@ class ReturnSaleService
                 }
             }
 
+            activity('sales')
+                ->causedBy($userId)
+                ->performedOn($saleReturn)
+                ->withProperties([
+                    'return_no' => $saleReturn->return_no,
+                    'receipt_no' => $sale->receipt_no,
+                    'refund_total' => (int) $refundTotal,
+                    'reason' => $data['reason'],
+                    'approved_by' => $data['approved_by'] ?? $userId,
+                ])
+                ->log("Retur #{$saleReturn->return_no} (Struk #{$sale->receipt_no})");
+
             return $saleReturn->load(['items.saleItem', 'refundMethod', 'user']);
         });
     }
