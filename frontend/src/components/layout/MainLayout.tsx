@@ -73,8 +73,12 @@ export function MainLayout() {
   const location = useLocation();
 
   const visibleNavItems = navItems.filter((item) => hasPermission(item.permission));
-  const currentNav =
-    navItems.find((item) => location.pathname.startsWith(item.to)) ?? visibleNavItems[0];
+  const currentNav = location.pathname.startsWith('/settings')
+    ? {
+        label: 'Pengaturan',
+        subtitle: 'Profil outlet, struk 80mm, pengguna, pajak, dan modul',
+      }
+    : navItems.find((item) => location.pathname.startsWith(item.to)) ?? visibleNavItems[0];
 
   const primaryRole = user?.roles?.[0] ?? 'user';
   const initials = (user?.name ?? 'U')
@@ -121,13 +125,21 @@ export function MainLayout() {
 
         {/* Bottom Utility & Logout */}
         <div className="flex flex-col items-center gap-3 mt-6">
-          <button
-            type="button"
-            title="Pengaturan"
-            className="w-11 h-11 rounded-2xl flex items-center justify-center text-slate-500 hover:bg-white hover:text-[#1c1c1e] transition cursor-pointer"
-          >
-            <Settings className="w-5 h-5" />
-          </button>
+          {hasPermission('settings.manage') && (
+            <NavLink
+              to="/settings"
+              title="Pengaturan"
+              className={({ isActive }) =>
+                `w-11 h-11 rounded-2xl flex items-center justify-center transition-all duration-200 ${
+                  isActive
+                    ? 'bg-[#1c1c1e] text-white shadow-sm scale-105'
+                    : 'text-slate-500 hover:bg-white hover:text-[#1c1c1e]'
+                }`
+              }
+            >
+              <Settings className="w-5 h-5" />
+            </NavLink>
+          )}
 
           <button
             type="button"
