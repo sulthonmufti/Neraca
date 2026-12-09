@@ -12,6 +12,7 @@ import {
   Plus,
   Power,
   Store,
+  Target,
   Trash2,
   Users,
   X,
@@ -66,12 +67,19 @@ interface PaymentMethodRecord {
   is_active: boolean;
 }
 
-type SettingsTab = 'outlet' | 'users' | 'taxes' | 'payments' | 'modules';
+type SettingsTab = 'outlet' | 'users' | 'taxes' | 'payments' | 'target' | 'modules';
 
 const extractError = (err: any, fallback: string) => {
   const firstErr = Object.values(err.response?.data?.errors ?? {})[0] as string[] | undefined;
   return firstErr?.[0] || err.response?.data?.message || fallback;
 };
+
+const formatRp = (n: number) =>
+  new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    maximumFractionDigits: 0,
+  }).format(n);
 
 export function SettingsPage() {
   const queryClient = useQueryClient();
@@ -88,6 +96,10 @@ export function SettingsPage() {
   const [outletNpwp, setOutletNpwp] = useState('');
   const [receiptHeader, setReceiptHeader] = useState('');
   const [receiptFooter, setReceiptFooter] = useState('');
+
+  // State Form Target Penjualan Bulanan
+  const [targetModeInput, setTargetModeInput] = useState<'auto' | 'manual'>('auto');
+  const [targetAmountInput, setTargetAmountInput] = useState<string>('');
 
   // State Modal User
   const [userModalOpen, setUserModalOpen] = useState(false);
@@ -137,6 +149,38 @@ export function SettingsPage() {
     }
   }, [activeOutlet]);
 
+  const { data: targetConfig, isLoading: loadingTarget } = useQuery<{
+    mode: 'auto' | 'manual';
+    effective_target: number;
+    manual_target: number | null;
+    benchmark_target: number;
+  }>({
+    queryKey: ['settings-sales-target', activeOutlet?.id],
+    enabled: activeTab === 'target' && !!activeOutlet?.id,
+    queryFn: async () => {
+      const res = await api.get('/reports/overview', {
+        params: { outlet_id: activeOutlet?.id || undefined },
+      });
+      return (
+        res.data?.data?.target_config ?? {
+          mode: 'auto',
+          effective_target: 10000000,
+          manual_target: null,
+          benchmark_target: 10000000,
+        }
+      );
+    },
+  });
+
+  useEffect(() => {
+    if (targetConfig) {
+      setTargetModeInput(targetConfig.mode);
+      setTargetAmountInput(
+        String(targetConfig.manual_target ?? targetConfig.effective_target ?? 10000000)
+      );
+    }
+  }, [targetConfig]);
+
   const { data: users = [], isLoading: loadingUsers } = useQuery<UserRecord[]>({
     queryKey: ['core-users'],
     enabled: activeTab === 'users',
@@ -180,6 +224,22 @@ export function SettingsPage() {
       notify('success', 'Profil outlet & pengaturan struk berhasil disimpan.');
     },
     onError: (err) => notify('error', extractError(err, 'Gagal menyimpan profil outlet.')),
+  });
+
+  const saveTargetMutation = useMutation({
+    mutationFn: async () => {
+      await api.put('/reports/overview/target', {
+        outlet_id: activeOutlet?.id || null,
+        mode: targetModeInput,
+        amount: targetModeInput === 'manual' ? Number(targetAmountInput) || 0 : null,
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['settings-sales-target'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-overview'] });
+      notify('success', 'Target penjualan bulanan berhasil diperbarui.');
+    },
+    onError: (err) => notify('error', extractError(err, 'Gagal menyimpan target penjualan.')),
   });
 
   // 3. Mutations: Users
@@ -343,21 +403,22 @@ export function SettingsPage() {
   return (
     <div className="space-y-5 pb-8">
       {/* Header & Tabs */}
-      <div className="bg-white rounded-[24px] p-5 shadow-[0_4px_24px_rgba(20,20,40,0.03)] flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+      <div className="bg-white rounded-[24px] p-5 shadow-[0_4px_24px_rgba(20,20,40,0.03)] flex flex-col gap-4">
         <div>
           <h1 className="text-xl font-bold text-[#1c1c1e]">Pengaturan Sistem</h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Kelola profil outlet, struk 80mm, akun kasir & PIN, pajak, metode bayar, dan modul aktif.
+            Kelola profil outlet, struk 80mm, akun kasir & PIN, pajak, metode bayar, target, dan modul aktif.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 bg-[#F5F6FA] p-1.5 rounded-2xl w-fit">
+        <div className="flex items-center gap-1.5 bg-[#F5F6FA] p-1.5 rounded-2xl w-fit max-w-full overflow-x-auto">
           {(
             [
               { key: 'outlet', label: 'Outlet & Struk', icon: Store },
               { key: 'users', label: 'Pengguna & Role', icon: Users },
               { key: 'taxes', label: 'Pajak', icon: Percent },
               { key: 'payments', label: 'Metode Bayar', icon: CreditCard },
+              { key: 'target', label: 'Target Penjualan', icon: Target },
               { key: 'modules', label: 'Saklar Modul', icon: Layers },
             ] as const
           ).map((t) => {
@@ -370,8 +431,10 @@ export function SettingsPage() {
                   setActiveTab(t.key);
                   setFeedback(null);
                 }}
-                className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
-                  activeTab === t.key ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
+                className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer ${
+                  activeTab === t.key
+                    ? 'bg-[#1c1c1e] text-white'
+                    : 'text-slate-600 hover:text-[#1c1c1e]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -926,6 +989,137 @@ export function SettingsPage() {
                 </tbody>
               </table>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: TARGET PENJUALAN BULANAN */}
+      {activeTab === 'target' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Form Pengaturan Target */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveTargetMutation.mutate();
+            }}
+            className="lg:col-span-7 bg-white rounded-[24px] p-6 shadow-[0_4px_24px_rgba(20,20,40,0.03)] space-y-5"
+          >
+            <div>
+              <h2 className="text-base font-semibold text-[#1c1c1e]">
+                Target Penjualan Bulanan — {activeOutlet?.name ?? 'Outlet'}
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Target ini digunakan sebagai acuan pencapaian pada grafik Sales Analytics di halaman
+                Overview.
+              </p>
+            </div>
+
+            {loadingTarget ? (
+              <div className="py-10 text-center text-slate-400 text-xs">Memuat pengaturan target...</div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-2 bg-[#F5F6FA] p-1.5 rounded-2xl text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setTargetModeInput('auto')}
+                    className={`h-10 rounded-xl transition cursor-pointer ${
+                      targetModeInput === 'auto'
+                        ? 'bg-[#1c1c1e] text-white'
+                        : 'text-slate-600 hover:text-[#1c1c1e]'
+                    }`}
+                  >
+                    Otomatis (Benchmark)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTargetModeInput('manual')}
+                    className={`h-10 rounded-xl transition cursor-pointer ${
+                      targetModeInput === 'manual'
+                        ? 'bg-[#1c1c1e] text-white'
+                        : 'text-slate-600 hover:text-[#1c1c1e]'
+                    }`}
+                  >
+                    Set Manual (Rp)
+                  </button>
+                </div>
+
+                {targetModeInput === 'auto' ? (
+                  <div className="p-4 rounded-2xl bg-[#F5F6FA] text-xs text-slate-600 space-y-1.5">
+                    <div className="font-semibold text-[#1c1c1e]">
+                      Mode Otomatis: {formatRp(targetConfig?.benchmark_target ?? 10000000)} / bulan
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      Target dihitung otomatis dari rata-rata omzet bulanan historis outlet ini
+                      ditambah margin pertumbuhan +10% (dibulatkan ke kelipatan Rp 50.000).
+                    </p>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-500 mb-1.5">
+                      Nominal Target Bulanan (Rp) *
+                    </label>
+                    <input
+                      type="number"
+                      min={100000}
+                      step={50000}
+                      required
+                      value={targetAmountInput}
+                      onChange={(e) => setTargetAmountInput(e.target.value)}
+                      placeholder="Contoh: 15000000"
+                      className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] text-sm font-semibold text-[#1c1c1e] focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
+                    />
+                    <p className="text-[11px] text-slate-400 mt-1.5">
+                      Rekomendasi benchmark historis:{' '}
+                      <b className="text-slate-600">
+                        {formatRp(targetConfig?.benchmark_target ?? 10000000)}
+                      </b>
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex justify-end pt-2">
+                  <button
+                    type="submit"
+                    disabled={saveTargetMutation.isPending}
+                    className="px-6 h-11 rounded-xl bg-[#1c1c1e] hover:bg-black text-white text-sm font-medium flex items-center gap-2 cursor-pointer"
+                  >
+                    {saveTargetMutation.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
+                    Simpan Target
+                  </button>
+                </div>
+              </>
+            )}
+          </form>
+
+          {/* Ringkasan Status Target Aktif */}
+          <div className="lg:col-span-5 bg-[#1c1c1e] text-white rounded-[24px] p-6 shadow-[0_10px_30px_rgba(20,20,40,0.12)] flex flex-col justify-between gap-5 h-fit">
+            <div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-slate-400">Target Aktif Saat Ini</span>
+                <span className="px-2.5 py-0.5 rounded-full bg-white/10 text-[11px] font-medium text-[#b9aef0]">
+                  {targetConfig?.mode === 'manual' ? 'Manual' : 'Auto Benchmark'}
+                </span>
+              </div>
+              <div className="text-3xl font-semibold mt-3">
+                {formatRp(targetConfig?.effective_target ?? 10000000)}
+              </div>
+              <p className="text-xs text-slate-400 mt-1">per bulan · sinkron dengan Overview</p>
+            </div>
+
+            <div className="pt-4 border-t border-white/10 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Benchmark Historis (+10%)</span>
+                <span className="font-semibold text-white">
+                  {formatRp(targetConfig?.benchmark_target ?? 10000000)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Target Manual Tersimpan</span>
+                <span className="font-semibold text-white">
+                  {targetConfig?.manual_target ? formatRp(targetConfig.manual_target) : 'Belum diatur'}
+                </span>
+              </div>
+            </div>
           </div>
         </div>
       )}
