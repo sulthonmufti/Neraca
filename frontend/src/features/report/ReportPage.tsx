@@ -581,11 +581,13 @@ export function ReportPage() {
   // Modal Void
   const [voidTarget, setVoidTarget] = useState<SaleRecord | null>(null);
   const [voidReason, setVoidReason] = useState('');
+  const [voidManagerPin, setVoidManagerPin] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Modal Retur
   const [returnTarget, setReturnTarget] = useState<SaleRecord | null>(null);
   const [returnReason, setReturnReason] = useState('');
+  const [returnManagerPin, setReturnManagerPin] = useState('');
   const [refundMethodId, setRefundMethodId] = useState('');
   const [returnItems, setReturnItems] = useState<
     { sale_item_id: number; name: string; max_qty: number; qty: number; unit_price: number; restock: boolean }[]
@@ -747,11 +749,13 @@ export function ReportPage() {
       if (!voidTarget) return;
       await api.post(`/sales/${voidTarget.id}/void`, {
         void_reason: voidReason.trim(),
+        manager_pin: voidManagerPin.trim(),
       });
     },
     onSuccess: () => {
       setVoidTarget(null);
       setVoidReason('');
+      setVoidManagerPin('');
       setActionError(null);
       queryClient.invalidateQueries({ queryKey: ['report-sales-history'] });
       queryClient.invalidateQueries({ queryKey: ['report-summary'] });
@@ -771,6 +775,7 @@ export function ReportPage() {
       await api.post(`/sales/${returnTarget.id}/returns`, {
         reason: returnReason.trim(),
         refund_method_id: Number(refundMethodId),
+        manager_pin: returnManagerPin.trim(),
         items: selected.map((i) => ({
           sale_item_id: i.sale_item_id,
           qty: i.qty,
@@ -782,6 +787,7 @@ export function ReportPage() {
     onSuccess: () => {
       setReturnTarget(null);
       setReturnReason('');
+      setReturnManagerPin('');
       setActionError(null);
       queryClient.invalidateQueries({ queryKey: ['report-sales-history'] });
       queryClient.invalidateQueries({ queryKey: ['report-summary'] });
@@ -796,6 +802,7 @@ export function ReportPage() {
     setActionError(null);
     setReturnTarget(sale);
     setReturnReason('');
+    setReturnManagerPin('');
     setRefundMethodId(paymentMethods[0]?.id ? String(paymentMethods[0].id) : '');
     setReturnItems(
       sale.items.map((it) => ({
@@ -1531,6 +1538,7 @@ export function ReportPage() {
                                   setActionError(null);
                                   setVoidTarget(s);
                                   setVoidReason('');
+                                  setVoidManagerPin('');
                                 }}
                                 className="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center cursor-pointer"
                                 title="Void / Batalkan Transaksi"
@@ -1806,6 +1814,22 @@ export function ReportPage() {
                 placeholder="Alasan pembatalan (wajib)..."
                 className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] text-sm focus:outline-none focus:ring-2 focus:ring-rose-400"
               />
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">
+                  PIN Manajer / Supervisor (6 Digit) *
+                </label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  required
+                  maxLength={6}
+                  pattern="\d{6}"
+                  value={voidManagerPin}
+                  onChange={(e) => setVoidManagerPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Masukkan 6 digit PIN otorisasi..."
+                  className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] text-sm font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-rose-400"
+                />
+              </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -1933,6 +1957,23 @@ export function ReportPage() {
                   onChange={(e) => setReturnReason(e.target.value)}
                   placeholder="Contoh: Barang rusak / salah beli"
                   className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">
+                  PIN Manajer / Supervisor (6 Digit) *
+                </label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  required
+                  maxLength={6}
+                  pattern="\d{6}"
+                  value={returnManagerPin}
+                  onChange={(e) => setReturnManagerPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Masukkan 6 digit PIN otorisasi..."
+                  className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] text-sm font-mono tracking-widest"
                 />
               </div>
 

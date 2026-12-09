@@ -11,6 +11,7 @@ import {
   Percent,
   Plus,
   Power,
+  ShieldCheck,
   Store,
   Target,
   Trash2,
@@ -67,7 +68,7 @@ interface PaymentMethodRecord {
   is_active: boolean;
 }
 
-type SettingsTab = 'outlet' | 'users' | 'taxes' | 'payments' | 'target' | 'modules';
+type SettingsTab = 'outlet' | 'users' | 'taxes' | 'payments' | 'target' | 'modules' | 'audit';
 
 const extractError = (err: any, fallback: string) => {
   const firstErr = Object.values(err.response?.data?.errors ?? {})[0] as string[] | undefined;
@@ -204,6 +205,28 @@ export function SettingsPage() {
     enabled: activeTab === 'modules' && !!activeOutlet?.id,
     queryFn: async () =>
       (await api.get(`/core/outlets/${activeOutlet!.id}/modules`)).data?.data ?? [],
+  });
+
+  const [auditSearch, setAuditSearch] = useState('');
+
+  const { data: auditLogs = [], isLoading: loadingAudit } = useQuery<
+    {
+      id: number;
+      log_name: string;
+      description: string;
+      causer_name: string;
+      properties: Record<string, any>;
+      created_at: string;
+    }[]
+  >({
+    queryKey: ['core-audit-logs', auditSearch],
+    enabled: activeTab === 'audit',
+    queryFn: async () => {
+      const res = await api.get('/core/audit-logs', {
+        params: { search: auditSearch.trim() || undefined },
+      });
+      return res.data?.data ?? [];
+    },
   });
 
   // 2. Mutations: Outlet
@@ -420,6 +443,7 @@ export function SettingsPage() {
               { key: 'payments', label: 'Metode Bayar', icon: CreditCard },
               { key: 'target', label: 'Target Penjualan', icon: Target },
               { key: 'modules', label: 'Saklar Modul', icon: Layers },
+              { key: 'audit', label: 'Audit Log', icon: ShieldCheck },
             ] as const
           ).map((t) => {
             const Icon = t.icon;
@@ -1179,6 +1203,65 @@ export function SettingsPage() {
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* TAB: AUDIT LOG */}
+      {activeTab === 'audit' && (
+        <div className="bg-white rounded-[24px] p-5 shadow-[0_4px_24px_rgba(20,20,40,0.03)] space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-[#1c1c1e]">Audit Log Aktivitas</h2>
+              <p className="text-xs text-slate-400">
+                Riwayat 100 aktivitas sensitif terbaru (void, retur, perubahan pengguna).
+              </p>
+            </div>
+            <input
+              type="text"
+              value={auditSearch}
+              onChange={(e) => setAuditSearch(e.target.value)}
+              placeholder="Cari aktivitas..."
+              className="w-full sm:w-64 h-10 px-4 rounded-xl bg-[#F5F6FA] text-xs focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
+            />
+          </div>
+
+          <div className="overflow-x-auto">
+            {loadingAudit ? (
+              <div className="py-10 text-center text-slate-400 text-xs">Memuat audit log...</div>
+            ) : auditLogs.length === 0 ? (
+              <div className="py-10 text-center text-slate-400 text-xs">Belum ada catatan aktivitas.</div>
+            ) : (
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wider text-slate-400">
+                    <th className="py-2.5 px-3">Waktu</th>
+                    <th className="py-2.5 px-3">Modul</th>
+                    <th className="py-2.5 px-3">Pelaku</th>
+                    <th className="py-2.5 px-3">Aktivitas</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {auditLogs.map((log) => (
+                    <tr key={log.id} className="hover:bg-[#F5F6FA]/60">
+                      <td className="py-3 px-3 whitespace-nowrap text-slate-500">
+                        {new Date(log.created_at).toLocaleString('id-ID', {
+                          dateStyle: 'short',
+                          timeStyle: 'short',
+                        })}
+                      </td>
+                      <td className="py-3 px-3">
+                        <span className="px-2 py-0.5 rounded-full bg-[#F5F6FA] text-slate-600 uppercase text-[10px] font-semibold">
+                          {log.log_name}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 font-semibold text-[#1c1c1e]">{log.causer_name}</td>
+                      <td className="py-3 px-3 text-slate-700">{log.description}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
         </div>
       )}
 
