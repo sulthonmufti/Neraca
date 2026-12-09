@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use App\Modules\Member\Models\Member;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Carbon\Carbon;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use App\Modules\Cash\Models\CashMovement;
@@ -434,11 +435,30 @@ class SaleController extends Controller
         }
     }
 
+    protected function verifyManagerPin(int $tenantId, string $pin, string $requiredPermission): ?User
+    {
+        $candidates = User::where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->whereNotNull('pin_hash')
+            ->get();
+
+        foreach ($candidates as $candidate) {
+            if (
+                Hash::check($pin, $candidate->pin_hash)
+                && ($candidate->hasRole('admin') || $candidate->can($requiredPermission))
+            ) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
     public function voidSale(Request $request, int $id): JsonResponse
     {
         $validator = Validator::make($request->all(), [
             'void_reason' => 'required|string|max:255',
-            'approved_by' => 'nullable|integer|exists:users,id',
+            'manager_pin' => 'required|digits:6',
         ]);
 
         if ($validator->fails()) {
@@ -449,13 +469,23 @@ class SaleController extends Controller
             ], 422);
         }
 
+        $user = $request->user();
+        $approver = $this->verifyManagerPin($user->tenant_id, $request->input('manager_pin'), 'sale.void');
+
+        if (!$approver) {
+            return response()->json([
+                'success' => false,
+                'message' => 'PIN Manajer/Supervisor salah atau tidak memiliki izin pembatalan (void).',
+            ], 403);
+        }
+
         try {
-            $user = $request->user();
-            $sale = $this->voidSaleService->execute($id, $request->all(), $user->id);
+            $payload = array_merge($request->all(), ['approved_by' => $approver->id]);
+            $sale = $this->voidSaleService->execute($id, $payload, $user->id);
 
             return response()->json([
                 'success' => true,
-                'message' => 'Transaksi berhasil dibatalkan (void)',
+                'message' => "Transaksi berhasil dibatalkan (disetujui oleh {$approver->name})",
                 'data' => $sale,
             ], 200);
         } catch (\Exception $e) {
@@ -471,7 +501,7 @@ class SaleController extends Controller
         $validator = Validator::make($request->all(), [
             'reason' => 'required|string|max:255',
             'refund_method_id' => 'required|exists:payment_methods,id',
-            'approved_by' => 'nullable|integer|exists:users,id',
+            'manager_pin' => 'required|digits:6',
             'items' => 'required|array|min:1',
             'items.*.sale_item_id' => 'required|exists:sale_items,id',
             'items.*.qty' => 'required|numeric|min:0.001',
@@ -487,13 +517,23 @@ class SaleController extends Controller
             ], 422);
         }
 
+        $user = $request->user();
+        $approver = $this->verifyManagerPin($user->tenant_id, $request->input('manager_pin'), 'sale.return');
+
+        if (!$approver) {
+            return response()->json([
+                'success' => false,
+                'message' => 'PIN Manajer/Supervisor salah atau tidak memiliki izin retur.',
+            ], 403);
+        }
+
         try {
-            $user = $request->user();
-            $saleReturn = $this->returnSaleService->execute($id, $request->all(), $user->id);
+            $payload = array_merge($request->all(), ['approved_by' => $approver->id]);
+            $saleReturn = $this->returnSaleService->execute($id, $payload, $user->id);
 
             return response()->json([
                 'success' => true,
-                'message' => 'Retur transaksi berhasil diproses',
+                'message' => "Retur transaksi berhasil diproses (disetujui oleh {$approver->name})",
                 'data' => $saleReturn,
             ], 201);
         } catch (\Exception $e) {

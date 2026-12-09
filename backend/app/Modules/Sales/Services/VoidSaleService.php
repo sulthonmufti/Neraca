@@ -135,6 +135,17 @@ class VoidSaleService
                 }
             }
 
+            activity('sales')
+                ->causedBy($userId)
+                ->performedOn($sale)
+                ->withProperties([
+                    'receipt_no' => $sale->receipt_no,
+                    'grand_total' => (int) $sale->grand_total,
+                    'void_reason' => $data['void_reason'],
+                    'approved_by' => $data['approved_by'] ?? $userId,
+                ])
+                ->log("Void transaksi #{$sale->receipt_no}");
+
             return $sale->fresh(['items', 'payments']);
         });
     }
