@@ -115,11 +115,60 @@ class SaleController extends Controller
             ->get(['id', 'shift_id', 'sale_id', 'type', 'amount', 'reason', 'created_at'])
             ->groupBy('sale_id');
 
-        $items->each(function ($sale) use ($cashMovementsBySale) {
+        // Ringkasan retur per transaksi
+        $returnsSummaryBySale = !empty($saleIds)
+            ? DB::table('sale_returns')
+                ->whereIn('sale_id', $saleIds)
+                ->selectRaw('sale_id, COUNT(id) as returns_count, COALESCE(SUM(refund_total), 0) as refunded_total')
+                ->groupBy('sale_id')
+                ->get()
+                ->keyBy('sale_id')
+            : collect();
+
+        // Total qty yang sudah diretur per item
+        $saleItemIds = $items->flatMap(fn ($s) => $s->items->pluck('id'))->all();
+        $returnedQtyByItem = !empty($saleItemIds)
+            ? DB::table('sale_return_items')
+                ->whereIn('sale_item_id', $saleItemIds)
+                ->selectRaw('sale_item_id, COALESCE(SUM(qty), 0) as returned_qty')
+                ->groupBy('sale_item_id')
+                ->pluck('returned_qty', 'sale_item_id')
+            : collect();
+
+        $items->each(function ($sale) use ($cashMovementsBySale, $returnsSummaryBySale, $returnedQtyByItem) {
             $sale->setAttribute(
                 'cash_movements',
                 $cashMovementsBySale->get($sale->id, collect())->values()
             );
+
+            $totalReturnedQty = 0.0;
+            $totalRemainingQty = 0.0;
+
+            $sale->items->each(function ($item) use ($returnedQtyByItem, &$totalReturnedQty, &$totalRemainingQty) {
+                $origQty = (float) $item->qty;
+                $retQty = (float) ($returnedQtyByItem->get($item->id) ?? 0);
+                $remQty = max(0.0, $origQty - $retQty);
+
+                $item->setAttribute('returned_qty', $retQty);
+                $item->setAttribute('remaining_qty', $remQty);
+
+                $totalReturnedQty += $retQty;
+                $totalRemainingQty += $remQty;
+            });
+
+            $retSummary = $returnsSummaryBySale->get($sale->id);
+            $returnsCount = (int) ($retSummary->returns_count ?? 0);
+            $refundedTotal = (int) ($retSummary->refunded_total ?? 0);
+
+            $returnStatus = 'none';
+            if ($returnsCount > 0 || $totalReturnedQty > 0) {
+                $returnStatus = $totalRemainingQty <= 0.0001 ? 'full' : 'partial';
+            }
+
+            $sale->setAttribute('returns_count', $returnsCount);
+            $sale->setAttribute('refunded_total', $refundedTotal);
+            $sale->setAttribute('return_status', $returnStatus);
+            $sale->setAttribute('can_return', $sale->status === 'completed' && $totalRemainingQty > 0.0001);
         });
 
         return response()->json([
