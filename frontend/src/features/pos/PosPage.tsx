@@ -5,6 +5,7 @@ import {
   AlertCircle,
   Clock,
   CreditCard,
+  History,
   Loader2,
   Minus,
   PauseCircle,
@@ -19,6 +20,7 @@ import { api } from '../../lib/api';
 import { useAuthStore } from '../../stores/authStore';
 import { useCartStore, type CatalogItem } from '../../stores/cartStore';
 import { ReceiptModal, type OutletReceiptInfo, type ReceiptData } from './ReceiptModal';
+import { TodayHistoryModal } from './TodayHistoryModal';
 
 interface Category {
   id: number;
@@ -91,6 +93,7 @@ export function PosPage() {
 
   // Modal Daftar Hold Bill & Struk
   const [holdModalOpen, setHoldModalOpen] = useState(false);
+  const [todayHistoryOpen, setTodayHistoryOpen] = useState(false);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
   // 1. Cek Shift Aktif
@@ -434,19 +437,30 @@ export function PosPage() {
               className="w-full h-11 pl-11 pr-4 rounded-xl bg-[#F5F6FA] text-sm text-[#1c1c1e] placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#8b7fd0]"
             />
           </div>
-          <button
-            type="button"
-            onClick={() => setHoldModalOpen(true)}
-            className="h-11 px-4 rounded-xl bg-[#F5F6FA] hover:bg-slate-200/70 text-[#1c1c1e] text-sm font-medium flex items-center justify-center gap-2 shrink-0 cursor-pointer"
-          >
-            <PauseCircle className="w-4 h-4 text-[#8b7fd0]" />
-            Hold Bill
-            {holdSales.length > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-[#1c1c1e] text-white text-xs">
-                {holdSales.length}
-              </span>
-            )}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setTodayHistoryOpen(true)}
+              className="h-11 px-4 rounded-xl bg-[#F5F6FA] hover:bg-slate-200/70 text-[#1c1c1e] text-sm font-medium flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <History className="w-4 h-4 text-[#7c6fd6]" />
+              Riwayat Hari Ini
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setHoldModalOpen(true)}
+              className="h-11 px-4 rounded-xl bg-[#F5F6FA] hover:bg-slate-200/70 text-[#1c1c1e] text-sm font-medium flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <PauseCircle className="w-4 h-4 text-[#8b7fd0]" />
+              Hold Bill
+              {holdSales.length > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-[#1c1c1e] text-white text-xs">
+                  {holdSales.length}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Filter Kategori */}
@@ -856,6 +870,19 @@ export function PosPage() {
             )}
           </div>
         </div>
+      )}
+
+      {/* MODAL RIWAYAT HARI INI (CETAK ULANG, VOID, RETUR) */}
+      {todayHistoryOpen && (
+        <TodayHistoryModal
+          outletId={outletId}
+          paymentMethods={paymentMethods}
+          onClose={() => setTodayHistoryOpen(false)}
+          onReprint={(reprintReceipt) => {
+            setTodayHistoryOpen(false);
+            setReceipt(reprintReceipt);
+          }}
+        />
       )}
 
       {/* MODAL STRUK */}
