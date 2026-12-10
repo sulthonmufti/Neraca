@@ -94,6 +94,8 @@ interface SaleItem {
   name_snapshot: string;
   sku_snapshot: string;
   qty: number;
+  returned_qty?: number;
+  remaining_qty?: number;
   unit_price: number;
   line_total: number;
 }
@@ -127,6 +129,10 @@ interface SaleRecord {
   change_total: number;
   sold_at: string;
   void_reason?: string | null;
+  returns_count?: number;
+  refunded_total?: number;
+  return_status?: 'none' | 'partial' | 'full';
+  can_return?: boolean;
   cashier_name?: string;
   member?: { id: number; name: string; member_no: string } | null;
   outlet?: {
@@ -805,14 +811,24 @@ export function ReportPage() {
     setReturnManagerPin('');
     setRefundMethodId(paymentMethods[0]?.id ? String(paymentMethods[0].id) : '');
     setReturnItems(
-      sale.items.map((it) => ({
-        sale_item_id: it.id,
-        name: it.name_snapshot,
-        max_qty: Number(it.qty),
-        qty: 0,
-        unit_price: Number(it.unit_price),
-        restock: true,
-      }))
+      sale.items
+        .map((it) => {
+          const origQty = Number(it.qty);
+          const returnedQty = Number(it.returned_qty ?? 0);
+          const remainingQty =
+            it.remaining_qty !== undefined
+              ? Number(it.remaining_qty)
+              : Math.max(0, origQty - returnedQty);
+          return {
+            sale_item_id: it.id,
+            name: it.name_snapshot,
+            max_qty: remainingQty,
+            qty: 0,
+            unit_price: Number(it.unit_price),
+            restock: true,
+          };
+        })
+        .filter((it) => it.max_qty > 0)
     );
   };
 
@@ -1491,16 +1507,29 @@ export function ReportPage() {
                         {formatRp(Number(s.grand_total))}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
-                        {s.status === 'completed' ? (
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-medium">
-                            Selesai
-                          </span>
-                        ) : (
+                        {s.status === 'voided' ? (
                           <span
                             className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 text-[11px] font-medium"
                             title={s.void_reason ?? ''}
                           >
                             Void
+                          </span>
+                        ) : s.return_status === 'full' ? (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-medium">
+                            Retur Penuh
+                          </span>
+                        ) : s.return_status === 'partial' ? (
+                          <div>
+                            <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[11px] font-medium">
+                              Retur Sebagian
+                            </span>
+                            <div className="text-[10px] text-amber-700 mt-0.5">
+                              -{formatRp(Number(s.refunded_total ?? 0))}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-medium">
+                            Selesai
                           </span>
                         )}
                       </td>
@@ -1524,27 +1553,31 @@ export function ReportPage() {
                           </button>
                           {s.status === 'completed' && (
                             <>
-                              <button
-                                type="button"
-                                onClick={() => openReturnModal(s)}
-                                className="w-8 h-8 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 flex items-center justify-center cursor-pointer"
-                                title="Retur Barang"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActionError(null);
-                                  setVoidTarget(s);
-                                  setVoidReason('');
-                                  setVoidManagerPin('');
-                                }}
-                                className="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center cursor-pointer"
-                                title="Void / Batalkan Transaksi"
-                              >
-                                <Ban className="w-3.5 h-3.5" />
-                              </button>
+                              {s.can_return !== false && (
+                                <button
+                                  type="button"
+                                  onClick={() => openReturnModal(s)}
+                                  className="w-8 h-8 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 flex items-center justify-center cursor-pointer"
+                                  title="Retur Barang"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {(s.returns_count ?? 0) === 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActionError(null);
+                                    setVoidTarget(s);
+                                    setVoidReason('');
+                                    setVoidManagerPin('');
+                                  }}
+                                  className="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center cursor-pointer"
+                                  title="Void / Batalkan Transaksi"
+                                >
+                                  <Ban className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </>
                           )}
                         </div>

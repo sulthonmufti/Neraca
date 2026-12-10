@@ -48,8 +48,19 @@ class User extends Authenticatable
     public function getActivitylogOptions(): LogOptions
     {
         return LogOptions::defaults()
+            ->useLogName('users')
             ->logOnly(['name', 'email', 'is_active'])
-            ->logOnlyDirty();
+            ->logOnlyDirty()
+            ->setDescriptionForEvent(function (string $eventName) {
+                $action = match ($eventName) {
+                    'created' => 'Menambahkan pengguna',
+                    'updated' => 'Memperbarui pengguna',
+                    'deleted' => 'Menghapus pengguna',
+                    default => $eventName,
+                };
+
+                return "{$action} \"{$this->name}\" ({$this->email})";
+            });
     }
 
     public function tenant(): BelongsTo

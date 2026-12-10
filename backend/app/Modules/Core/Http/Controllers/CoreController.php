@@ -263,11 +263,28 @@ class CoreController extends Controller
 
         $user->update($updateData);
 
+        $changes = [];
         if (!empty($validated['role'])) {
+            $oldRole = $user->getRoleNames()->first();
             $role = Role::where('name', $validated['role'])->where('guard_name', 'web')->first();
-            if ($role) {
+            if ($role && $oldRole !== $role->name) {
                 $user->syncRoles([$role]);
+                $changes['role'] = "{$oldRole} → {$role->name}";
             }
+        }
+        if (!empty($validated['pin'])) {
+            $changes['pin'] = 'PIN diperbarui';
+        }
+        if (!empty($validated['password'])) {
+            $changes['password'] = 'Password diperbarui';
+        }
+
+        if (!empty($changes)) {
+            activity('users')
+                ->causedBy($request->user())
+                ->performedOn($user)
+                ->withProperties(['changes' => $changes])
+                ->log("Mengubah akses/keamanan pengguna \"{$user->name}\"");
         }
 
         return response()->json([
@@ -436,24 +453,45 @@ class CoreController extends Controller
             ->where('tenant_id', $tenantId)
             ->pluck('id');
 
-        $logs = Activity::query()
+        $rawLogs = Activity::query()
             ->with('causer:id,name,email')
             ->whereIn('causer_id', $tenantUserIds)
             ->when($logName !== '', fn ($q) => $q->where('log_name', $logName))
             ->when($search !== '', function ($q) use ($search) {
-                $q->where('description', 'ilike', "%{$search}%");
+                $q->where(function ($sub) use ($search) {
+                    $sub->where('description', 'ilike', "%{$search}%")
+                        ->orWhere('log_name', 'ilike', "%{$search}%");
+                });
             })
             ->orderByDesc('created_at')
             ->limit(100)
-            ->get()
-            ->map(fn ($log) => [
+            ->get();
+
+        $approverIds = $rawLogs
+            ->map(fn ($log) => $log->properties['approved_by'] ?? null)
+            ->filter()
+            ->unique()
+            ->values();
+
+        $approverNames = $approverIds->isNotEmpty()
+            ? User::withTrashed()->whereIn('id', $approverIds)->pluck('name', 'id')
+            : collect();
+
+        $logs = $rawLogs->map(function ($log) use ($approverNames) {
+            $props = $log->properties ? $log->properties->toArray() : [];
+            if (!empty($props['approved_by'])) {
+                $props['approver_name'] = $approverNames->get($props['approved_by']) ?? ('User #' . $props['approved_by']);
+            }
+
+            return [
                 'id' => $log->id,
                 'log_name' => $log->log_name,
                 'description' => $log->description,
                 'causer_name' => $log->causer?->name ?? 'Sistem',
-                'properties' => $log->properties,
+                'properties' => $props,
                 'created_at' => $log->created_at,
-            ]);
+            ];
+        });
 
         return response()->json([
             'success' => true,
