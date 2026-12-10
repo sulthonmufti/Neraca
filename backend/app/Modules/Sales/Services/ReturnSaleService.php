@@ -14,6 +14,7 @@ use App\Modules\Sales\Models\SaleReturnItem;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use App\Models\User;
 
 class ReturnSaleService
 {
@@ -208,7 +209,7 @@ class ReturnSaleService
             }
 
             activity('sales')
-                ->causedBy($userId)
+                ->causedBy(User::find($userId))
                 ->performedOn($saleReturn)
                 ->withProperties([
                     'return_no' => $saleReturn->return_no,

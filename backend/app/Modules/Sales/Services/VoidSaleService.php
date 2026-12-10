@@ -10,6 +10,7 @@ use App\Modules\Inventory\Services\RecordStockMovementService;
 use App\Modules\Sales\Models\Sale;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use App\Models\User;
 
 class VoidSaleService
 {
@@ -136,7 +137,7 @@ class VoidSaleService
             }
 
             activity('sales')
-                ->causedBy($userId)
+                ->causedBy(User::find($userId))
                 ->performedOn($sale)
                 ->withProperties([
                     'receipt_no' => $sale->receipt_no,

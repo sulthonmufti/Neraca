@@ -386,6 +386,18 @@ class SaleController extends Controller
                     'voided_by' => $user->id,
                 ]);
 
+                $ref = $sale->receipt_no ?: "HOLD-{$sale->id}";
+
+                activity('sales')
+                    ->causedBy($user)
+                    ->performedOn($sale)
+                    ->withProperties([
+                        'receipt_no' => $ref,
+                        'grand_total' => (int) $sale->grand_total,
+                        'void_reason' => $sale->void_reason,
+                    ])
+                    ->log("Membatalkan hold bill #{$ref}");
+
                 return $sale;
             });
 
