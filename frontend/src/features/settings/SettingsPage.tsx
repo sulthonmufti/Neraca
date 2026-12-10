@@ -82,6 +82,44 @@ const formatRp = (n: number) =>
     maximumFractionDigits: 0,
   }).format(n);
 
+const renderAuditDetails = (props: Record<string, any> | undefined): string[] => {
+  if (!props || typeof props !== 'object') return [];
+  const parts: string[] = [];
+
+  if (props.grand_total !== undefined) {
+    parts.push(`Total: ${formatRp(Number(props.grand_total))}`);
+  }
+  if (props.refund_total !== undefined) {
+    parts.push(`Refund: ${formatRp(Number(props.refund_total))}`);
+  }
+  if (props.void_reason) {
+    parts.push(`Alasan: ${props.void_reason}`);
+  }
+  if (props.reason) {
+    parts.push(`Alasan: ${props.reason}`);
+  }
+  if (props.approver_name) {
+    parts.push(`Disetujui oleh: ${props.approver_name}`);
+  }
+  if (props.changes && typeof props.changes === 'object') {
+    Object.values(props.changes).forEach((v) => parts.push(String(v)));
+  }
+  if (props.attributes && typeof props.attributes === 'object') {
+    const oldVals = props.old ?? {};
+    Object.entries(props.attributes).forEach(([field, newVal]) => {
+      const label = field === 'is_active' ? 'Status' : field === 'name' ? 'Nama' : field;
+      const fmt = (v: any) => (field === 'is_active' ? (v ? 'Aktif' : 'Nonaktif') : String(v ?? '-'));
+      if (field in oldVals) {
+        parts.push(`${label}: ${fmt(oldVals[field])} → ${fmt(newVal)}`);
+      } else {
+        parts.push(`${label}: ${fmt(newVal)}`);
+      }
+    });
+  }
+
+  return parts;
+};
+
 export function SettingsPage() {
   const queryClient = useQueryClient();
   const outletId = useAuthStore((s) => s.outletId);
@@ -1255,7 +1293,14 @@ export function SettingsPage() {
                         </span>
                       </td>
                       <td className="py-3 px-3 font-semibold text-[#1c1c1e]">{log.causer_name}</td>
-                      <td className="py-3 px-3 text-slate-700">{log.description}</td>
+                      <td className="py-3 px-3">
+                        <div className="font-medium text-[#1c1c1e]">{log.description}</div>
+                        {renderAuditDetails(log.properties).length > 0 && (
+                          <div className="text-[11px] text-slate-400 mt-0.5">
+                            {renderAuditDetails(log.properties).join(' · ')}
+                          </div>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
