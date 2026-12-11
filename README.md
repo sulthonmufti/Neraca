@@ -202,9 +202,9 @@ The backend API will be available at `http://localhost:8000`.
 
 | Module | Status | Highlights |
 |---|---|---|
-| **Core** | ✅ Active | Multi-tenancy, multi-outlet, user credentials & cash drawer PINs, Spatie RBAC, Sanctum auth, payment methods, taxes, tenant settings. |
+| **Core** | ✅ Active | Multi-tenancy, multi-outlet, user credentials & manager/cash drawer PINs, Spatie RBAC & route permission middleware, Sanctum auth, payment methods, taxes, outlet modules, audit logs, and tenant settings. |
 | **Catalog** | ✅ Active | Products, multi-variant SKUs, barcodes, base & secondary unit conversions, price lists, promotions, full CRUD API & active POS catalog endpoint. |
-| **Sales** | ✅ Active | High-concurrency atomic receipt numbering, cart checkout, multi-tender split payments, Hold Bill (hold, edit, cancel, pay), void sale, and sale returns with restocking. |
+| **Sales** | ✅ Active | High-concurrency atomic receipt numbering, cart checkout, multi-tender split payments, Hold Bill (hold, edit, cancel, pay), void sale, and sale returns with restocking (guarded by manager PIN). |
 | **Cash** | ✅ Active | Cash register assignment, shift open/close with expected vs counted cash variance calculation, shift cash-in / cash-out movement ledger. |
 | **Inventory** | ✅ Active | Supplier registry, Goods Receipts (GRN) with Moving Average Cost (HPP) recalculation, stock levels with reorder point warnings, stock movements ledger, and stock opnames (variance tracking). |
 | **Member** | ✅ Active | Departments, Member Types with custom discount rates and credit limits, Member profiles with card codes, member balance wallet cache, auto discount calculation on checkout. |
@@ -261,8 +261,15 @@ The frontend application provides an intuitive interface tailored for touchscree
    - **Transaction History Tab:** Server-side paginated sales history with sortable columns, date range filters, search, and CSV export.
    - **Shift History Tab:** View cashier shift logs with opening/closing balances, variances, and performance metrics.
    - **Cash Movements Tab:** Detailed cash-in/cash-out records with reasons, categories, and summary totals.
-   - **Void & Return Modals:** View void/return transaction details directly from report table.
+   - **Void & Return Modals:** View void/return transaction details directly from report table, with manager PIN verification for voiding or returning sales.
    - **Receipt Reprint:** Reprint past transaction receipts with thermal printer formatting (58mm/80mm paper size optimized).
+
+9. **Settings (`/settings`)** *(Permission-guarded)*
+   - **Outlets & Modules:** Manage outlet profiles and toggle enabled modules per outlet.
+   - **Users & Roles:** Create, update, and deactivate staff accounts, assign Spatie roles, and configure manager/cash drawer PINs.
+   - **Taxes & Payment Methods:** Configure tax rates and active payment methods.
+   - **Sales Targets:** Set monthly sales targets for the overview dashboard.
+   - **Audit Logs:** Inspect system activity and security audit logs.
 
 ---
 
@@ -349,9 +356,31 @@ All endpoints are prefixed with `/api/v1`. Protected endpoints require `Authoriz
 | `GET` | `/reports/sales/by-product` | Sales report aggregated by product / variant |
 | `GET` | `/reports/sales/by-payment-method` | Revenue breakdown across payment methods |
 | `GET` | `/reports/sales/by-cashier` | Sales performance breakdown per cashier |
+| `PUT` | `/reports/overview/target` | Update monthly sales target for the overview dashboard |
 | `GET` | `/sales` | Transaction history with server-side pagination, sorting, and CSV export |
 | `GET` | `/shifts` | Shift history with filter by date range, cashier, and status |
 | `GET` | `/cash-movements` | Cash movement logs (cash-in/cash-out) with filter, summary, and category grouping |
+
+### Core & Settings
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/core/outlets` | List outlets |
+| `PUT` | `/core/outlets/{id}` | Update outlet details |
+| `GET` | `/core/outlets/{outletId}/modules` | List enabled/disabled modules for an outlet |
+| `PUT` | `/core/outlets/{outletId}/modules` | Toggle or update outlet modules |
+| `GET` | `/core/roles` | List available RBAC roles |
+| `GET` | `/core/users` | List users |
+| `POST` | `/core/users` | Create a new user |
+| `PUT` | `/core/users/{id}` | Update user details, role, or PIN |
+| `DELETE` | `/core/users/{id}` | Delete a user |
+| `GET` | `/core/taxes` | List tax configurations |
+| `POST` | `/core/taxes` | Create a tax configuration |
+| `PUT` | `/core/taxes/{id}` | Update a tax configuration |
+| `DELETE` | `/core/taxes/{id}` | Delete a tax configuration |
+| `GET` | `/core/payment-methods` | List payment methods |
+| `POST` | `/core/payment-methods` | Create a payment method |
+| `PUT` | `/core/payment-methods/{id}` | Update a payment method |
+| `GET` | `/core/audit-logs` | List system audit logs |
 
 ---
 
