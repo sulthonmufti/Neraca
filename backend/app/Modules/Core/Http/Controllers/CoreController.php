@@ -8,8 +8,10 @@ use App\Modules\Core\Models\Outlet;
 use App\Modules\Core\Models\OutletModule;
 use App\Modules\Core\Models\PaymentMethod;
 use App\Modules\Core\Models\Tax;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Spatie\Permission\Models\Role;
@@ -29,8 +31,8 @@ class CoreController extends Controller
 
         $modules = $outlet
             ? OutletModule::where('outlet_id', $outlet->id)
-                ->pluck('is_enabled', 'module_key')
-                ->toArray()
+            ->pluck('is_enabled', 'module_key')
+            ->toArray()
             : [];
 
         return response()->json([
@@ -147,7 +149,7 @@ class CoreController extends Controller
             ->with('permissions:id,name')
             ->orderBy('id')
             ->get()
-            ->map(fn ($r) => [
+            ->map(fn($r) => [
                 'id' => $r->id,
                 'name' => $r->name,
                 'permissions' => $r->permissions->pluck('name')->values()->all(),
@@ -162,7 +164,7 @@ class CoreController extends Controller
             ->where('tenant_id', $request->user()->tenant_id)
             ->orderBy('id')
             ->get()
-            ->map(fn ($u) => [
+            ->map(fn($u) => [
                 'id' => $u->id,
                 'name' => $u->name,
                 'email' => $u->email,
@@ -456,7 +458,7 @@ class CoreController extends Controller
         $rawLogs = Activity::query()
             ->with('causer:id,name,email')
             ->whereIn('causer_id', $tenantUserIds)
-            ->when($logName !== '', fn ($q) => $q->where('log_name', $logName))
+            ->when($logName !== '', fn($q) => $q->where('log_name', $logName))
             ->when($search !== '', function ($q) use ($search) {
                 $q->where(function ($sub) use ($search) {
                     $sub->where('description', 'ilike', "%{$search}%")
@@ -468,7 +470,7 @@ class CoreController extends Controller
             ->get();
 
         $approverIds = $rawLogs
-            ->map(fn ($log) => $log->properties['approved_by'] ?? null)
+            ->map(fn($log) => $log->properties['approved_by'] ?? null)
             ->filter()
             ->unique()
             ->values();
@@ -496,6 +498,208 @@ class CoreController extends Controller
         return response()->json([
             'success' => true,
             'data' => $logs,
+        ]);
+    }
+
+    public function notifications(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $tenantId = $user->tenant_id;
+        $requestedOutletId = $request->query('outlet_id') ? (int) $request->query('outlet_id') : null;
+
+        $outlet = $requestedOutletId
+            ? Outlet::where('tenant_id', $tenantId)->find($requestedOutletId)
+            : ($user->outlets()->wherePivot('is_default', true)->first() ?? $user->outlets()->first());
+
+        if (!$outlet) {
+            return response()->json(['success' => true, 'data' => []]);
+        }
+
+        $can = fn(string $perm): bool =>
+        $user->hasRole('admin', 'web') || $user->checkPermissionTo($perm, 'web');
+
+        $notifications = [];
+        $now = Carbon::now('Asia/Jakarta');
+        $since48h = $now->copy()->subHours(48);
+
+        // 1. Notifikasi Stok Habis & Menipis (inventory.manage)
+        if ($can('inventory.manage')) {
+            $lowStocks = DB::table('stock_levels')
+                ->join('product_variants', 'product_variants.id', '=', 'stock_levels.variant_id')
+                ->join('products', 'products.id', '=', 'product_variants.product_id')
+                ->where('stock_levels.outlet_id', $outlet->id)
+                ->where('products.tenant_id', $tenantId)
+                ->where('products.track_stock', true)
+                ->where('products.is_active', true)
+                ->whereNull('products.deleted_at')
+                ->whereNull('product_variants.deleted_at')
+                ->whereColumn('stock_levels.qty', '<=', 'stock_levels.reorder_point')
+                ->orderBy('stock_levels.qty')
+                ->limit(15)
+                ->get([
+                    'stock_levels.variant_id',
+                    'stock_levels.qty',
+                    'stock_levels.reorder_point',
+                    'stock_levels.updated_at',
+                    'product_variants.sku',
+                    'product_variants.name as variant_name',
+                    'products.name as product_name',
+                ]);
+
+            foreach ($lowStocks as $row) {
+                $qty = (float) $row->qty;
+                $reorder = (float) $row->reorder_point;
+                $isEmpty = $qty <= 0;
+                $label = trim($row->product_name . ($row->variant_name && $row->variant_name !== 'Default' ? " ({$row->variant_name})" : ''));
+
+                $notifications[] = [
+                    'id' => ($isEmpty ? 'stock_empty' : 'stock_low') . ":{$row->variant_id}:{$qty}",
+                    'type' => $isEmpty ? 'stock_empty' : 'stock_low',
+                    'severity' => $isEmpty ? 'danger' : 'warning',
+                    'title' => $isEmpty ? "Stok Habis: {$label}" : "Stok Menipis: {$label}",
+                    'message' => $isEmpty
+                        ? "SKU {$row->sku} habis (0). Segera lakukan barang masuk / restock."
+                        : "SKU {$row->sku} tersisa {$qty} (batas min: {$reorder}).",
+                    'action_url' => $isEmpty ? '/inventory?filter=empty' : '/inventory?filter=low',
+                    'created_at' => $row->updated_at ?? $now->toIso8601String(),
+                ];
+            }
+        }
+
+        // 2. Notifikasi Void, Retur & Selisih Kas Shift 48 Jam Terakhir (report.view)
+        if ($can('report.view')) {
+            $recentVoids = DB::table('sales')
+                ->where('tenant_id', $tenantId)
+                ->where('outlet_id', $outlet->id)
+                ->where('status', 'voided')
+                ->whereNotNull('voided_at')
+                ->where('voided_at', '>=', $since48h)
+                ->orderByDesc('voided_at')
+                ->limit(8)
+                ->get(['id', 'receipt_no', 'grand_total', 'void_reason', 'voided_at']);
+
+            foreach ($recentVoids as $v) {
+                $ref = $v->receipt_no ?: "HOLD-{$v->id}";
+                $nominal = 'Rp ' . number_format((int) $v->grand_total, 0, ',', '.');
+                $notifications[] = [
+                    'id' => "sale_void:{$v->id}",
+                    'type' => 'sale_void',
+                    'severity' => 'danger',
+                    'title' => "Transaksi Void #{$ref}",
+                    'message' => "Senilai {$nominal}" . ($v->void_reason ? " · Alasan: {$v->void_reason}" : ''),
+                    'action_url' => '/reports',
+                    'created_at' => $v->voided_at,
+                ];
+            }
+
+            $recentReturns = DB::table('sale_returns')
+                ->join('sales', 'sales.id', '=', 'sale_returns.sale_id')
+                ->where('sales.tenant_id', $tenantId)
+                ->where('sales.outlet_id', $outlet->id)
+                ->where('sale_returns.created_at', '>=', $since48h)
+                ->orderByDesc('sale_returns.created_at')
+                ->limit(8)
+                ->get([
+                    'sale_returns.id',
+                    'sale_returns.return_no',
+                    'sale_returns.refund_total',
+                    'sale_returns.reason',
+                    'sale_returns.created_at',
+                    'sales.receipt_no',
+                ]);
+
+            foreach ($recentReturns as $r) {
+                $nominal = 'Rp ' . number_format((int) $r->refund_total, 0, ',', '.');
+                $notifications[] = [
+                    'id' => "sale_return:{$r->id}",
+                    'type' => 'sale_return',
+                    'severity' => 'warning',
+                    'title' => "Retur #{$r->return_no} (Struk #{$r->receipt_no})",
+                    'message' => "Refund {$nominal}" . ($r->reason ? " · {$r->reason}" : ''),
+                    'action_url' => '/reports',
+                    'created_at' => $r->created_at,
+                ];
+            }
+
+            $diffShifts = DB::table('shifts')
+                ->where('outlet_id', $outlet->id)
+                ->where('status', 'closed')
+                ->whereNotNull('diff_cash')
+                ->where('diff_cash', '!=', 0)
+                ->where('closed_at', '>=', $since48h)
+                ->orderByDesc('closed_at')
+                ->limit(5)
+                ->get(['id', 'diff_cash', 'closed_at']);
+
+            foreach ($diffShifts as $sh) {
+                $diff = (int) $sh->diff_cash;
+                $sign = $diff > 0 ? '+' : '-';
+                $nominal = $sign . 'Rp ' . number_format(abs($diff), 0, ',', '.');
+                $notifications[] = [
+                    'id' => "shift_diff:{$sh->id}",
+                    'type' => 'shift_diff',
+                    'severity' => $diff < 0 ? 'danger' : 'warning',
+                    'title' => "Selisih Kas Tutup Shift #{$sh->id}",
+                    'message' => "Terdapat selisih kas fisik sebesar {$nominal}. Periksa riwayat shift.",
+                    'action_url' => '/reports',
+                    'created_at' => $sh->closed_at,
+                ];
+            }
+        }
+
+        // 3. Shift Terbuka Lebih dari 12 Jam (shift.open)
+        if ($can('shift.open')) {
+            $longOpenShifts = DB::table('shifts')
+                ->where('outlet_id', $outlet->id)
+                ->where('status', 'open')
+                ->where('opened_at', '<=', $now->copy()->subHours(12))
+                ->get(['id', 'opened_at']);
+
+            foreach ($longOpenShifts as $sh) {
+                $hours = (int) Carbon::parse($sh->opened_at)->diffInHours($now);
+                $notifications[] = [
+                    'id' => "shift_open:{$sh->id}",
+                    'type' => 'shift_open',
+                    'severity' => 'warning',
+                    'title' => "Shift #{$sh->id} Belum Ditutup",
+                    'message' => "Shift sudah terbuka selama {$hours} jam. Pastikan tutup shift saat pergantian kasir.",
+                    'action_url' => '/shift',
+                    'created_at' => $sh->opened_at,
+                ];
+            }
+        }
+
+        // 4. Hold Bill Aktif Belum Dibayar (sale.create)
+        if ($can('sale.create')) {
+            $holdSummary = DB::table('sales')
+                ->where('tenant_id', $tenantId)
+                ->where('outlet_id', $outlet->id)
+                ->where('status', 'hold')
+                ->selectRaw('COUNT(id) as total_hold, MAX(id) as latest_id, MAX(created_at) as latest_at')
+                ->first();
+
+            $holdCount = (int) ($holdSummary->total_hold ?? 0);
+            if ($holdCount > 0) {
+                $notifications[] = [
+                    'id' => "hold_pending:{$holdCount}:{$holdSummary->latest_id}",
+                    'type' => 'hold_pending',
+                    'severity' => 'info',
+                    'title' => "{$holdCount} Hold Bill Menunggu Pembayaran",
+                    'message' => 'Ada transaksi tertahan di kasir yang belum diselesaikan.',
+                    'action_url' => '/pos',
+                    'created_at' => $holdSummary->latest_at ?? $now->toIso8601String(),
+                ];
+            }
+        }
+
+        // Urutkan terbaru di atas
+        usort($notifications, function ($a, $b) {
+            return strtotime((string) $b['created_at']) <=> strtotime((string) $a['created_at']);
+        });
+
+        return response()->json([
+            'success' => true,
+            'data' => array_slice($notifications, 0, 30),
         ]);
     }
 }
