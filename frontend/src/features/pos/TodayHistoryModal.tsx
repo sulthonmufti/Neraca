@@ -136,6 +136,7 @@ export function TodayHistoryModal({
     queryClient.invalidateQueries({ queryKey: ['report-sales-history'] });
     queryClient.invalidateQueries({ queryKey: ['report-summary'] });
     queryClient.invalidateQueries({ queryKey: ['inventory-stocks'] });
+    queryClient.invalidateQueries({ queryKey: ['core-notifications'] });
   };
 
   // Mutation: Void Transaksi

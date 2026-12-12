@@ -118,7 +118,11 @@ export function InventoryPage() {
   const [searchParams] = useSearchParams();
 
   useEffect(() => {
+    const tab = searchParams.get('tab');
     const f = searchParams.get('filter');
+    if (tab === 'stocks' || tab === 'receipts' || tab === 'opnames' || tab === 'suppliers') {
+      setActiveTab(tab);
+    }
     if (f === 'low' || f === 'empty' || f === 'all') {
       setActiveTab('stocks');
       setStockFilter(f);
@@ -251,6 +255,7 @@ export function InventoryPage() {
       setEditingReorder(null);
       setErrorMsg(null);
       queryClient.invalidateQueries({ queryKey: ['inventory-stocks'] });
+      queryClient.invalidateQueries({ queryKey: ['core-notifications'] });
     },
     onError: (err: any) => {
       setErrorMsg(err.response?.data?.message || 'Gagal memperbarui reorder point.');
@@ -303,6 +308,7 @@ export function InventoryPage() {
       queryClient.invalidateQueries({ queryKey: ['goods-receipts'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-stocks'] });
       queryClient.invalidateQueries({ queryKey: ['pos-catalog'] });
+      queryClient.invalidateQueries({ queryKey: ['core-notifications'] });
     },
     onError: (err: any) => {
       const firstErr = Object.values(err.response?.data?.errors ?? {})[0] as string[] | undefined;
@@ -328,6 +334,7 @@ export function InventoryPage() {
       queryClient.invalidateQueries({ queryKey: ['stock-opnames'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-stocks'] });
       queryClient.invalidateQueries({ queryKey: ['pos-catalog'] });
+      queryClient.invalidateQueries({ queryKey: ['core-notifications'] });
     },
     onError: (err: any) => {
       const firstErr = Object.values(err.response?.data?.errors ?? {})[0] as string[] | undefined;

@@ -285,6 +285,7 @@ export function PosPage() {
       queryClient.invalidateQueries({ queryKey: ['pos-catalog', outletId] });
       queryClient.invalidateQueries({ queryKey: ['hold-sales', outletId] });
       queryClient.invalidateQueries({ queryKey: ['current-shift', outletId] });
+      queryClient.invalidateQueries({ queryKey: ['core-notifications'] });
     },
     onError: (err: any) => {
       setErrorMsg(
@@ -332,6 +333,7 @@ export function PosPage() {
       queryClient.invalidateQueries({ queryKey: ['hold-sales', outletId] });
       queryClient.invalidateQueries({ queryKey: ['pos-catalog', outletId] });
       queryClient.invalidateQueries({ queryKey: ['current-shift', outletId] });
+      queryClient.invalidateQueries({ queryKey: ['core-notifications'] });
     },
     onError: (err: any) => {
       setErrorMsg(err.response?.data?.message || 'Gagal membayar hold bill.');
@@ -350,6 +352,7 @@ export function PosPage() {
         clearCart();
       }
       queryClient.invalidateQueries({ queryKey: ['hold-sales', outletId] });
+      queryClient.invalidateQueries({ queryKey: ['core-notifications'] });
     },
     onError: (err: any) => {
       setErrorMsg(err.response?.data?.message || 'Gagal membatalkan hold bill.');

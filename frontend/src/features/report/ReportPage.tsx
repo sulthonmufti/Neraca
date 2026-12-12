@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -558,6 +559,33 @@ export function ReportPage() {
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState(today);
   const [activeTab, setActiveTab] = useState<ReportTab>('daily');
+  const [searchParams] = useSearchParams();
+
+  useEffect(() => {
+    const tab = searchParams.get('tab') as ReportTab | null;
+    const range = searchParams.get('range');
+    const validTabs: ReportTab[] = [
+      'daily',
+      'product',
+      'payment',
+      'cashier',
+      'transactions',
+      'shifts',
+      'cash_movements',
+    ];
+    if (tab && validTabs.includes(tab)) {
+      setActiveTab(tab);
+      setCurrentPage(1);
+    }
+    if (range === '7d') {
+      const now = new Date();
+      const start = new Date(now);
+      start.setDate(now.getDate() - 7);
+      setStartDate(toDateInput(start));
+      setEndDate(toDateInput(now));
+      setCurrentPage(1);
+    }
+  }, [searchParams]);
   const [sortConfig, setSortConfig] = useState<SortConfig>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -766,6 +794,7 @@ export function ReportPage() {
       queryClient.invalidateQueries({ queryKey: ['report-sales-history'] });
       queryClient.invalidateQueries({ queryKey: ['report-summary'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-stocks'] });
+      queryClient.invalidateQueries({ queryKey: ['core-notifications'] });
     },
     onError: (err: any) => {
       setActionError(err.response?.data?.message || 'Gagal membatalkan transaksi.');
@@ -798,6 +827,7 @@ export function ReportPage() {
       queryClient.invalidateQueries({ queryKey: ['report-sales-history'] });
       queryClient.invalidateQueries({ queryKey: ['report-summary'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-stocks'] });
+      queryClient.invalidateQueries({ queryKey: ['core-notifications'] });
     },
     onError: (err: any) => {
       setActionError(err.response?.data?.message || err.message || 'Gagal memproses retur.');

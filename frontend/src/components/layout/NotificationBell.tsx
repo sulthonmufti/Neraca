@@ -3,10 +3,13 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
+  ArrowDownToLine,
+  ArrowLeftRight,
   Ban,
   Bell,
   Check,
   CheckCheck,
+  ClipboardCheck,
   Clock,
   Loader2,
   PackageX,
@@ -68,6 +71,30 @@ const renderNotifIcon = (type: string) => {
       return (
         <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
           <Clock className="w-4 h-4" />
+        </div>
+      );
+    case 'goods_receipt':
+      return (
+        <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+          <ArrowDownToLine className="w-4 h-4" />
+        </div>
+      );
+    case 'stock_opname':
+      return (
+        <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+          <ClipboardCheck className="w-4 h-4" />
+        </div>
+      );
+    case 'cash_in':
+      return (
+        <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+          <ArrowLeftRight className="w-4 h-4" />
+        </div>
+      );
+    case 'cash_out':
+      return (
+        <div className="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+          <ArrowLeftRight className="w-4 h-4" />
         </div>
       );
     default:
