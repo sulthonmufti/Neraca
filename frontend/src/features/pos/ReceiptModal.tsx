@@ -1,6 +1,12 @@
 import { CheckCircle2, Printer, X } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 
+export interface ReceiptPaymentItem {
+  method_name: string;
+  amount: number;
+  reference?: string | null;
+}
+
 export interface ReceiptData {
   receipt_no?: string;
   sold_at?: string;
@@ -17,6 +23,7 @@ export interface ReceiptData {
   paid_total: number;
   change_total: number;
   payment_method_name: string;
+  payments?: ReceiptPaymentItem[];
 }
 
 export interface OutletReceiptInfo {
@@ -221,9 +228,27 @@ export function ReceiptModal({ receipt, outlet, onClose }: Props) {
               <span>TOTAL</span>
               <span>{formatRp(receipt.grand_total)}</span>
             </div>
-            <div className="flex justify-between pt-1">
-              <span>Bayar ({receipt.payment_method_name})</span>
-              <span>{formatRp(receipt.paid_total)}</span>
+            <div className="pt-1 space-y-0.5">
+              {receipt.payments && receipt.payments.length > 0 ? (
+                receipt.payments.map((p, idx) => (
+                  <div key={idx}>
+                    <div className="flex justify-between">
+                      <span>Bayar ({p.method_name})</span>
+                      <span>{formatRp(p.amount)}</span>
+                    </div>
+                    {p.reference && (
+                      <div className="text-[9px] text-slate-500 pl-2">
+                        Ref: {p.reference}
+                      </div>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <div className="flex justify-between">
+                  <span>Bayar ({receipt.payment_method_name})</span>
+                  <span>{formatRp(receipt.paid_total)}</span>
+                </div>
+              )}
             </div>
             <div className="flex justify-between font-bold">
               <span>Kembalian</span>

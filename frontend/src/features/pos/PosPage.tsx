@@ -56,6 +56,13 @@ interface HoldSale {
   }[];
 }
 
+interface PaymentRow {
+  id: string;
+  payment_method_id: number;
+  amount: string;
+  reference: string;
+}
+
 const formatRp = (n: number) =>
   new Intl.NumberFormat('id-ID', {
     style: 'currency',
@@ -85,11 +92,10 @@ export function PosPage() {
   const [memberCode, setMemberCode] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Modal Pembayaran (untuk transaksi baru atau bayar hold bill)
+  // Modal Pembayaran (mendukung bayar tunggal maupun split payment)
   const [payModalOpen, setPayModalOpen] = useState(false);
   const [payingHoldSale, setPayingHoldSale] = useState<HoldSale | null>(null);
-  const [selectedMethodId, setSelectedMethodId] = useState<number | null>(null);
-  const [paidAmount, setPaidAmount] = useState('');
+  const [paymentRows, setPaymentRows] = useState<PaymentRow[]>([]);
 
   // Modal Daftar Hold Bill & Struk
   const [holdModalOpen, setHoldModalOpen] = useState(false);
@@ -197,14 +203,67 @@ export function PosPage() {
   const discountTotal = Math.round((subtotal * discountPercent) / 100);
   const grandTotal = Math.max(0, subtotal - discountTotal);
 
-  const activeTotalToPay = payingHoldSale ? payingHoldSale.grand_total : grandTotal;
-  const numericPaid = Number(paidAmount) || 0;
-  const changeTotal = Math.max(0, numericPaid - activeTotalToPay);
+  const activeTotalToPay = payingHoldSale ? Number(payingHoldSale.grand_total) : grandTotal;
+
+  const paymentSummary = useMemo(() => {
+    let totalPaid = 0;
+    let cashTotal = 0;
+    let nonCashTotal = 0;
+
+    for (const row of paymentRows) {
+      const amt = Math.max(0, Math.round(Number(row.amount) || 0));
+      totalPaid += amt;
+      const method = paymentMethods.find((m) => m.id === row.payment_method_id);
+      if (method?.type === 'cash') {
+        cashTotal += amt;
+      } else {
+        nonCashTotal += amt;
+      }
+    }
+
+    const remaining = Math.max(0, activeTotalToPay - totalPaid);
+    const change = Math.max(0, totalPaid - activeTotalToPay);
+    const nonCashExceeds = nonCashTotal > activeTotalToPay;
+    const validRows = paymentRows.filter((r) => (Number(r.amount) || 0) > 0 || activeTotalToPay === 0);
+
+    return {
+      totalPaid,
+      cashTotal,
+      nonCashTotal,
+      remaining,
+      change,
+      nonCashExceeds,
+      canSubmit:
+        validRows.length > 0 &&
+        totalPaid >= activeTotalToPay &&
+        !nonCashExceeds,
+    };
+  }, [paymentRows, paymentMethods, activeTotalToPay]);
+
+  const buildPaymentsPayload = () => {
+    const filtered = paymentRows.filter((r) => Math.round(Number(r.amount) || 0) > 0);
+    const rowsToUse = filtered.length > 0 ? filtered : paymentRows.slice(0, 1);
+
+    return rowsToUse.map((r) => ({
+      payment_method_id: r.payment_method_id,
+      amount: Math.max(0, Math.round(Number(r.amount) || 0)),
+      reference: r.reference.trim() || null,
+    }));
+  };
+
+  const mapPaymentsForReceipt = (
+    payload: { payment_method_id: number; amount: number; reference: string | null }[]
+  ) =>
+    payload.map((p) => ({
+      method_name: paymentMethods.find((m) => m.id === p.payment_method_id)?.name ?? 'Bayar',
+      amount: p.amount,
+      reference: p.reference,
+    }));
 
   // Mutation: Simpan Transaksi (Baru atau Update Hold Bill)
   const checkoutMutation = useMutation({
     mutationFn: async (mode: 'completed' | 'hold') => {
-      const methodId = selectedMethodId ?? paymentMethods[0]?.id;
+      const paymentsPayload = mode === 'completed' ? buildPaymentsPayload() : [];
       const mappedItems = items.map((i) => ({
         variant_id: i.variant_id,
         unit_id: i.unit_id,
@@ -222,18 +281,13 @@ export function PosPage() {
         });
 
         if (mode === 'hold') {
-          return { res: updateRes.data, mode, methodId };
+          return { res: updateRes.data, mode, paymentsPayload };
         }
 
         const payRes = await api.post(`/sales/${activeHoldId}/pay`, {
-          payments: [
-            {
-              payment_method_id: methodId,
-              amount: numericPaid || grandTotal,
-            },
-          ],
+          payments: paymentsPayload,
         });
-        return { res: payRes.data, mode, methodId };
+        return { res: payRes.data, mode, paymentsPayload };
       }
 
       // Transaksi baru
@@ -247,40 +301,40 @@ export function PosPage() {
       };
 
       if (mode === 'completed') {
-        payload.payments = [
-          {
-            payment_method_id: methodId,
-            amount: numericPaid || grandTotal,
-          },
-        ];
+        payload.payments = paymentsPayload;
       }
 
       const res = await api.post('/sales', payload);
-      return { res: res.data, mode, methodId };
+      return { res: res.data, mode, paymentsPayload };
     },
-    onSuccess: ({ res, mode, methodId }) => {
+    onSuccess: ({ res, mode, paymentsPayload }) => {
       const sale = res?.data;
       if (mode === 'completed') {
-        const methodName = paymentMethods.find((m) => m.id === methodId)?.name ?? 'Tunai';
+        const receiptPayments = mapPaymentsForReceipt(paymentsPayload);
+        const totalPaid = paymentsPayload.reduce((sum, p) => sum + p.amount, 0);
+        const finalGrandTotal = Number(sale?.grand_total ?? grandTotal);
+
         setReceipt({
           receipt_no: sale?.receipt_no,
           sold_at: sale?.sold_at,
+          member_name: member?.name ?? null,
           items: items.map((i) => ({
             name_snapshot: i.name_snapshot,
             qty: i.qty,
             unit_price: i.unit_price,
           })),
-          subtotal,
-          discount_total: discountTotal,
-          grand_total: sale?.grand_total ?? grandTotal,
-          paid_total: numericPaid || grandTotal,
-          change_total: Math.max(0, (numericPaid || grandTotal) - (sale?.grand_total ?? grandTotal)),
-          payment_method_name: methodName,
+          subtotal: Number(sale?.subtotal ?? subtotal),
+          discount_total: Number(sale?.discount_total ?? discountTotal),
+          grand_total: finalGrandTotal,
+          paid_total: Number(sale?.paid_total ?? totalPaid),
+          change_total: Number(sale?.change_total ?? Math.max(0, totalPaid - finalGrandTotal)),
+          payment_method_name: receiptPayments.map((p) => p.method_name).join(' + ') || 'Tunai',
+          payments: receiptPayments,
         });
       }
       clearCart();
       setPayModalOpen(false);
-      setPaidAmount('');
+      setPaymentRows([]);
       setErrorMsg(null);
       queryClient.invalidateQueries({ queryKey: ['pos-catalog', outletId] });
       queryClient.invalidateQueries({ queryKey: ['hold-sales', outletId] });
@@ -300,36 +354,35 @@ export function PosPage() {
   const payHoldMutation = useMutation({
     mutationFn: async () => {
       if (!payingHoldSale) return;
-      const methodId = selectedMethodId ?? paymentMethods[0]?.id;
+      const paymentsPayload = buildPaymentsPayload();
       const res = await api.post(`/sales/${payingHoldSale.id}/pay`, {
-        payments: [
-          {
-            payment_method_id: methodId,
-            amount: numericPaid || payingHoldSale.grand_total,
-          },
-        ],
+        payments: paymentsPayload,
       });
-      return { res: res.data, methodId };
+      return { res: res.data, paymentsPayload };
     },
     onSuccess: (result) => {
       if (!result || !payingHoldSale) return;
-      const methodName = paymentMethods.find((m) => m.id === result.methodId)?.name ?? 'Tunai';
+      const sale = result.res?.data;
+      const receiptPayments = mapPaymentsForReceipt(result.paymentsPayload);
+      const totalPaid = result.paymentsPayload.reduce((sum, p) => sum + p.amount, 0);
+      const finalGrandTotal = Number(sale?.grand_total ?? payingHoldSale.grand_total);
+
       setReceipt({
-        receipt_no: result.res?.data?.receipt_no ?? payingHoldSale.receipt_no ?? undefined,
+        receipt_no: sale?.receipt_no ?? payingHoldSale.receipt_no ?? undefined,
+        sold_at: sale?.sold_at,
+        member_name: payingHoldSale.member?.name ?? null,
         items: payingHoldSale.items,
-        subtotal: payingHoldSale.grand_total,
-        discount_total: 0,
-        grand_total: payingHoldSale.grand_total,
-        paid_total: numericPaid || payingHoldSale.grand_total,
-        change_total: Math.max(
-          0,
-          (numericPaid || payingHoldSale.grand_total) - payingHoldSale.grand_total
-        ),
-        payment_method_name: methodName,
+        subtotal: Number(sale?.subtotal ?? payingHoldSale.grand_total),
+        discount_total: Number(sale?.discount_total ?? 0),
+        grand_total: finalGrandTotal,
+        paid_total: Number(sale?.paid_total ?? totalPaid),
+        change_total: Number(sale?.change_total ?? Math.max(0, totalPaid - finalGrandTotal)),
+        payment_method_name: receiptPayments.map((p) => p.method_name).join(' + ') || 'Tunai',
+        payments: receiptPayments,
       });
       setPayingHoldSale(null);
       setPayModalOpen(false);
-      setPaidAmount('');
+      setPaymentRows([]);
       queryClient.invalidateQueries({ queryKey: ['hold-sales', outletId] });
       queryClient.invalidateQueries({ queryKey: ['pos-catalog', outletId] });
       queryClient.invalidateQueries({ queryKey: ['current-shift', outletId] });
@@ -352,7 +405,6 @@ export function PosPage() {
         clearCart();
       }
       queryClient.invalidateQueries({ queryKey: ['hold-sales', outletId] });
-      queryClient.invalidateQueries({ queryKey: ['core-notifications'] });
     },
     onError: (err: any) => {
       setErrorMsg(err.response?.data?.message || 'Gagal membatalkan hold bill.');
@@ -386,10 +438,55 @@ export function PosPage() {
   const openPaymentModal = (holdSale: HoldSale | null = null) => {
     setErrorMsg(null);
     setPayingHoldSale(holdSale);
-    const defaultMethod = paymentMethods[0]?.id ?? null;
-    setSelectedMethodId(defaultMethod);
-    setPaidAmount(String(holdSale ? holdSale.grand_total : grandTotal));
+    const defaultMethod = paymentMethods[0]?.id ?? 0;
+    const total = holdSale ? Number(holdSale.grand_total) : grandTotal;
+    setPaymentRows([
+      {
+        id: crypto.randomUUID(),
+        payment_method_id: defaultMethod,
+        amount: String(total),
+        reference: '',
+      },
+    ]);
     setPayModalOpen(true);
+  };
+
+  const handleAddPaymentRow = () => {
+    const usedIds = new Set(paymentRows.map((r) => r.payment_method_id));
+    const nextMethod =
+      paymentMethods.find((m) => !usedIds.has(m.id)) ?? paymentMethods[0];
+    if (!nextMethod) return;
+
+    setPaymentRows((prev) => [
+      ...prev,
+      {
+        id: crypto.randomUUID(),
+        payment_method_id: nextMethod.id,
+        amount: paymentSummary.remaining > 0 ? String(paymentSummary.remaining) : '',
+        reference: '',
+      },
+    ]);
+  };
+
+  const handleUpdatePaymentRow = (
+    rowId: string,
+    patch: Partial<Omit<PaymentRow, 'id'>>
+  ) => {
+    setPaymentRows((prev) =>
+      prev.map((row) => (row.id === rowId ? { ...row, ...patch } : row))
+    );
+  };
+
+  const handleRemovePaymentRow = (rowId: string) => {
+    setPaymentRows((prev) => (prev.length <= 1 ? prev : prev.filter((r) => r.id !== rowId)));
+  };
+
+  const handleFillRemaining = (rowId: string) => {
+    const otherTotal = paymentRows
+      .filter((r) => r.id !== rowId)
+      .reduce((sum, r) => sum + Math.max(0, Math.round(Number(r.amount) || 0)), 0);
+    const needed = Math.max(0, activeTotalToPay - otherTotal);
+    handleUpdatePaymentRow(rowId, { amount: String(needed) });
   };
 
   if (loadingShift) {
@@ -716,14 +813,21 @@ export function PosPage() {
         </div>
       </aside>
 
-      {/* MODAL PEMBAYARAN */}
+      {/* MODAL PEMBAYARAN (TUNGGAL & SPLIT PAYMENT) */}
       {payModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-[28px] w-full max-w-md p-6 shadow-xl">
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-[28px] w-full max-w-md p-6 shadow-xl my-8">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold text-[#1c1c1e]">
-                {payingHoldSale ? `Bayar Hold #${payingHoldSale.id}` : 'Pembayaran'}
-              </h3>
+              <div>
+                <h3 className="text-lg font-semibold text-[#1c1c1e]">
+                  {payingHoldSale ? `Bayar Hold #${payingHoldSale.id}` : 'Pembayaran'}
+                </h3>
+                {paymentRows.length > 1 && (
+                  <p className="text-[11px] text-[#7c6fd6] font-medium">
+                    Mode Split Payment ({paymentRows.length} metode)
+                  </p>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setPayModalOpen(false)}
@@ -733,56 +837,187 @@ export function PosPage() {
               </button>
             </div>
 
-            <div className="bg-[#1c1c1e] text-white rounded-2xl p-4 mb-4">
-              <div className="text-xs text-slate-400">Total Tagihan</div>
-              <div className="text-2xl font-bold mt-1">{formatRp(activeTotalToPay)}</div>
-            </div>
-
-            <div className="space-y-4">
+            <div className="bg-[#1c1c1e] text-white rounded-2xl p-4 mb-4 flex items-center justify-between">
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-2">
-                  Metode Pembayaran
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {paymentMethods.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setSelectedMethodId(m.id)}
-                      className={`h-10 px-3 rounded-xl text-xs font-medium transition cursor-pointer ${
-                        selectedMethodId === m.id
-                          ? 'bg-[#8b7fd0] text-white'
-                          : 'bg-[#F5F6FA] text-slate-700 hover:bg-slate-200'
-                      }`}
-                    >
-                      {m.name}
-                    </button>
-                  ))}
+                <div className="text-xs text-slate-400">Total Tagihan</div>
+                <div className="text-2xl font-bold mt-0.5">{formatRp(activeTotalToPay)}</div>
+              </div>
+              <div className="text-right">
+                <div className="text-[11px] text-slate-400">Total Diinput</div>
+                <div className="text-sm font-semibold text-[#b9aef0] mt-0.5">
+                  {formatRp(paymentSummary.totalPaid)}
                 </div>
               </div>
+            </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1.5">
-                  Nominal Diterima (Rp)
-                </label>
-                <input
-                  type="number"
-                  min={activeTotalToPay}
-                  value={paidAmount}
-                  onChange={(e) => setPaidAmount(e.target.value)}
-                  className="w-full h-12 px-4 rounded-xl bg-[#F5F6FA] text-base font-semibold text-[#1c1c1e] focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
-                />
+            {errorMsg && (
+              <div className="mb-3 p-3 rounded-xl bg-rose-50 text-rose-600 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                {errorMsg}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
+                {paymentRows.map((row, idx) => {
+                  const activeMethod = paymentMethods.find(
+                    (m) => m.id === row.payment_method_id
+                  );
+                  const isNonCash = activeMethod && activeMethod.type !== 'cash';
+                  const isSplit = paymentRows.length > 1;
+
+                  return (
+                    <div
+                      key={row.id}
+                      className={
+                        isSplit
+                          ? 'p-3.5 rounded-2xl bg-[#F5F6FA] space-y-2.5'
+                          : 'space-y-3'
+                      }
+                    >
+                      {isSplit ? (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-slate-500">
+                            Pembayaran #{idx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePaymentRow(row.id)}
+                            className="text-rose-500 hover:text-rose-700 text-[11px] font-medium flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" /> Hapus
+                          </button>
+                        </div>
+                      ) : (
+                        <label className="block text-xs font-medium text-slate-500">
+                          Metode Pembayaran
+                        </label>
+                      )}
+
+                      {isSplit ? (
+                        <select
+                          value={row.payment_method_id}
+                          onChange={(e) =>
+                            handleUpdatePaymentRow(row.id, {
+                              payment_method_id: Number(e.target.value),
+                            })
+                          }
+                          className="w-full h-10 px-3 rounded-xl bg-white text-xs font-semibold text-[#1c1c1e] focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
+                        >
+                          {paymentMethods.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-2">
+                          {paymentMethods.map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() =>
+                                handleUpdatePaymentRow(row.id, {
+                                  payment_method_id: m.id,
+                                  reference: m.type === 'cash' ? '' : row.reference,
+                                })
+                              }
+                              className={`h-10 px-3 rounded-xl text-xs font-medium transition cursor-pointer ${
+                                row.payment_method_id === m.id
+                                  ? 'bg-[#8b7fd0] text-white'
+                                  : 'bg-[#F5F6FA] text-slate-700 hover:bg-slate-200'
+                              }`}
+                            >
+                              {m.name}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-xs font-medium text-slate-500">
+                            Nominal (Rp)
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => handleFillRemaining(row.id)}
+                            className="text-[11px] font-semibold text-[#7c6fd6] hover:underline cursor-pointer"
+                          >
+                            {isSplit ? 'Isi Sisa Tagihan' : 'Uang Pas'}
+                          </button>
+                        </div>
+                        <input
+                          type="number"
+                          min={0}
+                          value={row.amount}
+                          onChange={(e) =>
+                            handleUpdatePaymentRow(row.id, { amount: e.target.value })
+                          }
+                          placeholder="0"
+                          className={`w-full h-11 px-4 rounded-xl text-base font-semibold text-[#1c1c1e] focus:outline-none focus:ring-2 focus:ring-[#8b7fd0] ${
+                            isSplit ? 'bg-white' : 'bg-[#F5F6FA]'
+                          }`}
+                        />
+                      </div>
+
+                      {isNonCash && (
+                        <input
+                          type="text"
+                          value={row.reference}
+                          onChange={(e) =>
+                            handleUpdatePaymentRow(row.id, { reference: e.target.value })
+                          }
+                          placeholder={`No. referensi ${activeMethod.name} (opsional)`}
+                          className={`w-full h-9 px-3 rounded-xl text-xs text-[#1c1c1e] focus:outline-none focus:ring-2 focus:ring-[#8b7fd0] ${
+                            isSplit ? 'bg-white' : 'bg-[#F5F6FA]'
+                          }`}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
-              <div className="flex justify-between items-center bg-emerald-50 text-emerald-700 px-4 py-3 rounded-xl text-sm">
-                <span>Kembalian</span>
-                <span className="font-bold">{formatRp(changeTotal)}</span>
-              </div>
+              {/* Tombol Tambah Metode Bayar (Split Payment) */}
+              {paymentMethods.length > 1 && (
+                <button
+                  type="button"
+                  onClick={handleAddPaymentRow}
+                  className="w-full h-10 rounded-xl border border-dashed border-[#8b7fd0] text-[#7c6fd6] hover:bg-[#f6f4ff] text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {paymentRows.length > 1
+                    ? 'Tambah Metode Bayar Lain'
+                    : 'Split Pembayaran (Gabung Metode)'}
+                </button>
+              )}
+
+              {/* Indikator Status: Non-Tunai Berlebih / Kurang Bayar / Kembalian */}
+              {paymentSummary.nonCashExceeds ? (
+                <div className="flex items-center gap-2 bg-rose-50 text-rose-600 px-4 py-3 rounded-xl text-xs font-medium">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>
+                    Total non-tunai ({formatRp(paymentSummary.nonCashTotal)}) tidak boleh
+                    melebihi tagihan ({formatRp(activeTotalToPay)}).
+                  </span>
+                </div>
+              ) : paymentSummary.remaining > 0 ? (
+                <div className="flex justify-between items-center bg-amber-50 text-amber-800 px-4 py-3 rounded-xl text-sm">
+                  <span>Kurang Bayar</span>
+                  <span className="font-bold">{formatRp(paymentSummary.remaining)}</span>
+                </div>
+              ) : (
+                <div className="flex justify-between items-center bg-emerald-50 text-emerald-700 px-4 py-3 rounded-xl text-sm">
+                  <span>Kembalian</span>
+                  <span className="font-bold">{formatRp(paymentSummary.change)}</span>
+                </div>
+              )}
 
               <button
                 type="button"
                 disabled={
-                  numericPaid < activeTotalToPay ||
+                  !paymentSummary.canSubmit ||
                   checkoutMutation.isPending ||
                   payHoldMutation.isPending
                 }
