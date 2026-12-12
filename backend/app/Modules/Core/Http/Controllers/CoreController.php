@@ -515,15 +515,16 @@ class CoreController extends Controller
             return response()->json(['success' => true, 'data' => []]);
         }
 
-        $can = fn(string $perm): bool =>
-        $user->hasRole('admin', 'web') || $user->checkPermissionTo($perm, 'web');
+        $can = fn (string $perm): bool =>
+            $user->hasRole('admin', 'web') || $user->checkPermissionTo($perm, 'web');
 
         $notifications = [];
         $now = Carbon::now('Asia/Jakarta');
-        $since48h = $now->copy()->subHours(48);
+        $since7d = $now->copy()->subDays(7);
 
-        // 1. Notifikasi Stok Habis & Menipis (inventory.manage)
+        // 1. Inventori: Stok Habis/Menipis, Barang Masuk, & Stok Opname (inventory.manage)
         if ($can('inventory.manage')) {
+            // 1a. Stok Habis & Menipis
             $lowStocks = DB::table('stock_levels')
                 ->join('product_variants', 'product_variants.id', '=', 'stock_levels.variant_id')
                 ->join('products', 'products.id', '=', 'product_variants.product_id')
@@ -560,20 +561,112 @@ class CoreController extends Controller
                     'message' => $isEmpty
                         ? "SKU {$row->sku} habis (0). Segera lakukan barang masuk / restock."
                         : "SKU {$row->sku} tersisa {$qty} (batas min: {$reorder}).",
-                    'action_url' => $isEmpty ? '/inventory?filter=empty' : '/inventory?filter=low',
+                    'action_url' => $isEmpty ? '/inventory?tab=stocks&filter=empty' : '/inventory?tab=stocks&filter=low',
                     'created_at' => $row->updated_at ?? $now->toIso8601String(),
+                ];
+            }
+
+            // 1b. Barang Masuk / Goods Receipts (7 Hari Terakhir)
+            $recentReceipts = DB::table('goods_receipts')
+                ->leftJoin('suppliers', 'suppliers.id', '=', 'goods_receipts.supplier_id')
+                ->leftJoin('users', 'users.id', '=', 'goods_receipts.user_id')
+                ->where('goods_receipts.tenant_id', $tenantId)
+                ->where('goods_receipts.outlet_id', $outlet->id)
+                ->where('goods_receipts.status', 'completed')
+                ->where('goods_receipts.received_at', '>=', $since7d)
+                ->orderByDesc('goods_receipts.received_at')
+                ->limit(6)
+                ->get([
+                    'goods_receipts.id',
+                    'goods_receipts.receipt_no',
+                    'goods_receipts.supplier_invoice_no',
+                    'goods_receipts.total_cost',
+                    'goods_receipts.received_at',
+                    'suppliers.name as supplier_name',
+                    'users.name as user_name',
+                ]);
+
+            $grIds = $recentReceipts->pluck('id')->all();
+            $grItemCounts = !empty($grIds)
+                ? DB::table('goods_receipt_items')
+                    ->whereIn('goods_receipt_id', $grIds)
+                    ->selectRaw('goods_receipt_id, COUNT(id) as items_count')
+                    ->groupBy('goods_receipt_id')
+                    ->pluck('items_count', 'goods_receipt_id')
+                : collect();
+
+            foreach ($recentReceipts as $gr) {
+                $ref = $gr->supplier_invoice_no ?: $gr->receipt_no;
+                $supplier = $gr->supplier_name ?: 'Tanpa Supplier';
+                $itemsCount = (int) ($grItemCounts->get($gr->id) ?? 0);
+                $nominal = 'Rp ' . number_format((int) $gr->total_cost, 0, ',', '.');
+
+                $notifications[] = [
+                    'id' => "goods_receipt:{$gr->id}",
+                    'type' => 'goods_receipt',
+                    'severity' => 'info',
+                    'title' => "Barang Masuk #{$ref}",
+                    'message' => "{$supplier} · {$itemsCount} item ({$nominal})" . ($gr->user_name ? " oleh {$gr->user_name}" : ''),
+                    'action_url' => '/inventory?tab=receipts',
+                    'created_at' => $gr->received_at,
+                ];
+            }
+
+            // 1c. Stok Opname (7 Hari Terakhir)
+            $recentOpnames = DB::table('stock_opnames')
+                ->leftJoin('users', 'users.id', '=', 'stock_opnames.user_id')
+                ->where('stock_opnames.tenant_id', $tenantId)
+                ->where('stock_opnames.outlet_id', $outlet->id)
+                ->where('stock_opnames.status', 'completed')
+                ->where('stock_opnames.opname_at', '>=', $since7d)
+                ->orderByDesc('stock_opnames.opname_at')
+                ->limit(6)
+                ->get([
+                    'stock_opnames.id',
+                    'stock_opnames.opname_no',
+                    'stock_opnames.note',
+                    'stock_opnames.opname_at',
+                    'users.name as user_name',
+                ]);
+
+            $opIds = $recentOpnames->pluck('id')->all();
+            $opAggs = !empty($opIds)
+                ? DB::table('stock_opname_items')
+                    ->whereIn('stock_opname_id', $opIds)
+                    ->selectRaw('stock_opname_id, COUNT(id) as items_count, SUM(diff_qty) as net_diff, COUNT(CASE WHEN diff_qty != 0 THEN 1 END) as diff_items_count')
+                    ->groupBy('stock_opname_id')
+                    ->get()
+                    ->keyBy('stock_opname_id')
+                : collect();
+
+            foreach ($recentOpnames as $op) {
+                $agg = $opAggs->get($op->id);
+                $itemsCount = (int) ($agg->items_count ?? 0);
+                $diffItemsCount = (int) ($agg->diff_items_count ?? 0);
+                $netDiff = (float) ($agg->net_diff ?? 0);
+                $diffLabel = $netDiff > 0 ? "+{$netDiff}" : (string) $netDiff;
+
+                $notifications[] = [
+                    'id' => "stock_opname:{$op->id}",
+                    'type' => 'stock_opname',
+                    'severity' => $diffItemsCount > 0 ? 'warning' : 'info',
+                    'title' => "Stok Opname #{$op->opname_no}",
+                    'message' => "{$itemsCount} item dicek" . ($diffItemsCount > 0 ? " · Selisih bersih: {$diffLabel}" : ' · Semua cocok') . ($op->user_name ? " oleh {$op->user_name}" : ''),
+                    'action_url' => '/inventory?tab=opnames',
+                    'created_at' => $op->opname_at,
                 ];
             }
         }
 
-        // 2. Notifikasi Void, Retur & Selisih Kas Shift 48 Jam Terakhir (report.view)
+        // 2. Laporan & Pengawasan: Void, Retur, Selisih Shift, & Kas Manual (report.view)
         if ($can('report.view')) {
+            // 2a. Transaksi Void (7 Hari Terakhir)
             $recentVoids = DB::table('sales')
                 ->where('tenant_id', $tenantId)
                 ->where('outlet_id', $outlet->id)
                 ->where('status', 'voided')
                 ->whereNotNull('voided_at')
-                ->where('voided_at', '>=', $since48h)
+                ->where('voided_at', '>=', $since7d)
                 ->orderByDesc('voided_at')
                 ->limit(8)
                 ->get(['id', 'receipt_no', 'grand_total', 'void_reason', 'voided_at']);
@@ -587,16 +680,17 @@ class CoreController extends Controller
                     'severity' => 'danger',
                     'title' => "Transaksi Void #{$ref}",
                     'message' => "Senilai {$nominal}" . ($v->void_reason ? " · Alasan: {$v->void_reason}" : ''),
-                    'action_url' => '/reports',
+                    'action_url' => '/reports?tab=transactions&range=7d',
                     'created_at' => $v->voided_at,
                 ];
             }
 
+            // 2b. Retur Barang (7 Hari Terakhir)
             $recentReturns = DB::table('sale_returns')
                 ->join('sales', 'sales.id', '=', 'sale_returns.sale_id')
                 ->where('sales.tenant_id', $tenantId)
                 ->where('sales.outlet_id', $outlet->id)
-                ->where('sale_returns.created_at', '>=', $since48h)
+                ->where('sale_returns.created_at', '>=', $since7d)
                 ->orderByDesc('sale_returns.created_at')
                 ->limit(8)
                 ->get([
@@ -616,17 +710,19 @@ class CoreController extends Controller
                     'severity' => 'warning',
                     'title' => "Retur #{$r->return_no} (Struk #{$r->receipt_no})",
                     'message' => "Refund {$nominal}" . ($r->reason ? " · {$r->reason}" : ''),
-                    'action_url' => '/reports',
+                    'action_url' => '/reports?tab=transactions&range=7d',
                     'created_at' => $r->created_at,
                 ];
             }
 
+            // 2c. Selisih Kas Tutup Shift (7 Hari Terakhir)
             $diffShifts = DB::table('shifts')
+                ->where('tenant_id', $tenantId)
                 ->where('outlet_id', $outlet->id)
-                ->where('status', 'closed')
-                ->whereNotNull('diff_cash')
+                ->whereIn('status', ['closed', 'reconciled'])
                 ->where('diff_cash', '!=', 0)
-                ->where('closed_at', '>=', $since48h)
+                ->whereNotNull('closed_at')
+                ->where('closed_at', '>=', $since7d)
                 ->orderByDesc('closed_at')
                 ->limit(5)
                 ->get(['id', 'diff_cash', 'closed_at']);
@@ -641,8 +737,42 @@ class CoreController extends Controller
                     'severity' => $diff < 0 ? 'danger' : 'warning',
                     'title' => "Selisih Kas Tutup Shift #{$sh->id}",
                     'message' => "Terdapat selisih kas fisik sebesar {$nominal}. Periksa riwayat shift.",
-                    'action_url' => '/reports',
+                    'action_url' => '/reports?tab=shifts&range=7d',
                     'created_at' => $sh->closed_at,
+                ];
+            }
+
+            // 2d. Kas Masuk / Keluar Manual (7 Hari Terakhir)
+            $manualCash = DB::table('cash_movements')
+                ->join('shifts', 'shifts.id', '=', 'cash_movements.shift_id')
+                ->leftJoin('users', 'users.id', '=', 'cash_movements.user_id')
+                ->where('shifts.tenant_id', $tenantId)
+                ->where('shifts.outlet_id', $outlet->id)
+                ->whereIn('cash_movements.type', ['cash_in', 'cash_out'])
+                ->where('cash_movements.created_at', '>=', $since7d)
+                ->orderByDesc('cash_movements.created_at')
+                ->limit(6)
+                ->get([
+                    'cash_movements.id',
+                    'cash_movements.shift_id',
+                    'cash_movements.type',
+                    'cash_movements.amount',
+                    'cash_movements.reason',
+                    'cash_movements.created_at',
+                    'users.name as user_name',
+                ]);
+
+            foreach ($manualCash as $cm) {
+                $isIn = $cm->type === 'cash_in';
+                $nominal = 'Rp ' . number_format(abs((int) $cm->amount), 0, ',', '.');
+                $notifications[] = [
+                    'id' => "cash_manual:{$cm->id}",
+                    'type' => $isIn ? 'cash_in' : 'cash_out',
+                    'severity' => $isIn ? 'info' : 'warning',
+                    'title' => ($isIn ? "Kas Masuk: +{$nominal}" : "Kas Keluar: -{$nominal}") . " (Shift #{$cm->shift_id})",
+                    'message' => ($cm->reason ?: 'Mutasi kas manual') . ($cm->user_name ? " · oleh {$cm->user_name}" : ''),
+                    'action_url' => '/reports?tab=cash_movements&range=7d',
+                    'created_at' => $cm->created_at,
                 ];
             }
         }
@@ -650,6 +780,7 @@ class CoreController extends Controller
         // 3. Shift Terbuka Lebih dari 12 Jam (shift.open)
         if ($can('shift.open')) {
             $longOpenShifts = DB::table('shifts')
+                ->where('tenant_id', $tenantId)
                 ->where('outlet_id', $outlet->id)
                 ->where('status', 'open')
                 ->where('opened_at', '<=', $now->copy()->subHours(12))
@@ -699,7 +830,7 @@ class CoreController extends Controller
 
         return response()->json([
             'success' => true,
-            'data' => array_slice($notifications, 0, 30),
+            'data' => array_slice($notifications, 0, 40),
         ]);
     }
 }
