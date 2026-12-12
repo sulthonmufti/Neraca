@@ -9,11 +9,11 @@ import {
   BarChart3,
   LogOut,
   Search,
-  Bell,
   Settings,
 } from 'lucide-react';
 import { useAuthStore } from '../../stores/authStore';
 import { NeracaLogo } from '../brand/NeracaLogo';
+import { NotificationBell } from './NotificationBell';
 
 const navItems = [
   {
@@ -174,16 +174,7 @@ export function MainLayout() {
               <Search className="w-4 h-4" />
             </button>
 
-            <button
-              type="button"
-              title="Notifikasi"
-              className="relative w-11 h-11 rounded-full bg-white flex items-center justify-center text-slate-600 shadow-[0_4px_16px_rgba(20,20,40,0.04)] hover:text-[#1c1c1e] transition cursor-pointer"
-            >
-              <Bell className="w-4 h-4" />
-              <span className="absolute -top-0.5 -right-0.5 w-5 h-5 rounded-full bg-emerald-500 text-white text-[10px] font-semibold flex items-center justify-center">
-                2
-              </span>
-            </button>
+            <NotificationBell />
 
             <div className="flex items-center gap-2.5 bg-white pl-1.5 pr-3.5 py-1.5 rounded-full shadow-[0_4px_16px_rgba(20,20,40,0.04)]">
               <div className="w-8 h-8 rounded-full bg-[#1c1c1e] text-[#b9aef0] text-xs font-semibold flex items-center justify-center">

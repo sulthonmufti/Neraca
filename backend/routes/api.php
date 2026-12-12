@@ -95,6 +95,7 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
 
     // Endpoint Core, Bootstrap & Pengaturan (Settings)
     Route::get('/bootstrap', [CoreController::class, 'bootstrap']);
+    Route::get('/core/notifications', [CoreController::class, 'notifications']);
 
     Route::get('/core/outlets', [CoreController::class, 'listOutlets']);
     Route::put('/core/outlets/{id}', [CoreController::class, 'updateOutlet']);

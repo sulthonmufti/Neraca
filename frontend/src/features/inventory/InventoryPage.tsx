@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -113,6 +114,16 @@ export function InventoryPage() {
   );
   const [search, setSearch] = useState('');
   const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'empty'>('all');
+
+  const [searchParams] = useSearchParams();
+
+  useEffect(() => {
+    const f = searchParams.get('filter');
+    if (f === 'low' || f === 'empty' || f === 'all') {
+      setActiveTab('stocks');
+      setStockFilter(f);
+    }
+  }, [searchParams]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Edit Reorder Point
