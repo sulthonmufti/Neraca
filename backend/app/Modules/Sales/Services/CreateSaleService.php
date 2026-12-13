@@ -132,13 +132,15 @@ class CreateSaleService
             $grandTotal = max(0, ($subtotal - $discountTotal) + $taxTotal + $serviceTotal + $rounding);
 
             $paidTotal = 0;
-            if (!$isHold && !empty($data['payments'])) {
-                foreach ($data['payments'] as $payment) {
-                    $paidTotal += $payment['amount'];
-                }
+            $changeTotal = 0;
+            if (!$isHold) {
+                $paymentSummary = $this->validateAndSummarizePayments(
+                    $data['payments'] ?? [],
+                    $grandTotal
+                );
+                $paidTotal = $paymentSummary['paid_total'];
+                $changeTotal = $paymentSummary['change_total'];
             }
-
-            $changeTotal = max(0, $paidTotal - $grandTotal);
 
             //Simpan Header Transaksi (Sales) dengan member_id
             $sale = Sale::create([
@@ -181,8 +183,70 @@ class CreateSaleService
             //Simpan Payments & Catat Aliran Kas Shift
             $this->processPayments($data['payments'] ?? [], $sale, $shift, $cashierId, $changeTotal);
 
-            return $sale->load(['items', 'payments', 'cashier', 'member.memberType']);
+            return $sale->load(['items', 'payments.paymentMethod', 'cashier', 'member.memberType']);
         });
+    }
+
+    /**
+     * Validasi pembayaran tunggal maupun split payment agar kas tunai & non-tunai selalu klop
+     *
+     * @return array{paid_total: int, cash_total: int, non_cash_total: int, change_total: int}
+     */
+    public function validateAndSummarizePayments(array $payments, int $grandTotal): array
+    {
+        if (empty($payments)) {
+            throw new HttpException(422, 'Minimal satu metode pembayaran wajib diisi.');
+        }
+
+        $paymentMethodIds = collect($payments)->pluck('payment_method_id')->unique();
+        $paymentMethods = PaymentMethod::whereIn('id', $paymentMethodIds)->get()->keyBy('id');
+
+        $paidTotal = 0;
+        $cashTotal = 0;
+        $nonCashTotal = 0;
+
+        foreach ($payments as $payment) {
+            $amount = (int) ($payment['amount'] ?? 0);
+            if ($amount < 0) {
+                throw new HttpException(422, 'Nominal pembayaran tidak boleh negatif.');
+            }
+            if ($grandTotal > 0 && $amount === 0) {
+                throw new HttpException(422, 'Nominal setiap metode pembayaran harus lebih dari Rp 0.');
+            }
+
+            $method = $paymentMethods->get($payment['payment_method_id']);
+            if (!$method || !$method->is_active) {
+                throw new HttpException(422, 'Metode pembayaran tidak ditemukan atau sedang nonaktif.');
+            }
+
+            $paidTotal += $amount;
+            if ($method->type === 'cash') {
+                $cashTotal += $amount;
+            } else {
+                $nonCashTotal += $amount;
+            }
+        }
+
+        if ($paidTotal < $grandTotal) {
+            throw new HttpException(
+                422,
+                "Jumlah pembayaran ({$paidTotal}) kurang dari total tagihan ({$grandTotal})."
+            );
+        }
+
+        if ($nonCashTotal > $grandTotal) {
+            throw new HttpException(
+                422,
+                'Total pembayaran non-tunai tidak boleh melebihi total tagihan.'
+            );
+        }
+
+        return [
+            'paid_total' => $paidTotal,
+            'cash_total' => $cashTotal,
+            'non_cash_total' => $nonCashTotal,
+            'change_total' => max(0, $paidTotal - $grandTotal),
+        ];
     }
 
     /**

@@ -8,6 +8,8 @@ import {
   Pencil,
   Plus,
   Power,
+  Printer,
+  QrCode,
   Search,
   Trash2,
   UserPlus,
@@ -15,6 +17,8 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import { useAuthStore } from '../../stores/authStore';
+import { MemberCardModal, type PrintableMember } from './MemberCardModal';
 
 interface Department {
   id: number;
@@ -71,6 +75,7 @@ const extractError = (err: any, fallback: string) => {
 
 export function MemberPage() {
   const queryClient = useQueryClient();
+  const outletId = useAuthStore((s) => s.outletId);
   const [activeTab, setActiveTab] = useState<'members' | 'types' | 'departments'>('members');
   const [search, setSearch] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -102,6 +107,18 @@ export function MemberPage() {
   const [creditLimit, setCreditLimit] = useState('');
   const [memberStatus, setMemberStatus] = useState<'active' | 'inactive'>('active');
   const [note, setNote] = useState('');
+
+  // State Cetak Kartu & QR Member
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [printingMembers, setPrintingMembers] = useState<PrintableMember[] | null>(null);
+
+  const { data: outletInfo } = useQuery<{ name: string; address?: string | null } | null>({
+    queryKey: ['member-card-outlet', outletId],
+    queryFn: async () => {
+      const res = await api.get('/bootstrap', { params: { outlet_id: outletId } });
+      return res.data?.data?.outlet ?? null;
+    },
+  });
 
   // 1. Queries
   const { data: members = [], isLoading: loadingMembers } = useQuery<Member[]>({
@@ -348,6 +365,28 @@ export function MemberPage() {
     setMemberModalOpen(true);
   };
 
+  const allChecked = members.length > 0 && members.every((m) => selectedIds.includes(m.id));
+
+  const toggleSelectAll = () => {
+    if (allChecked) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(members.map((m) => m.id));
+    }
+  };
+
+  const toggleSelectOne = (id: number) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleBatchPrintCards = () => {
+    const chosen = members.filter((m) => selectedIds.includes(m.id));
+    if (chosen.length === 0) return;
+    setPrintingMembers(chosen);
+  };
+
   const switchTab = (tab: 'members' | 'types' | 'departments') => {
     setActiveTab(tab);
     setErrorMsg(null);
@@ -436,6 +475,17 @@ export function MemberPage() {
               />
             </div>
 
+            {selectedIds.length > 0 && (
+              <button
+                type="button"
+                onClick={handleBatchPrintCards}
+                className="h-11 px-4 rounded-xl bg-[#7c6fd6] hover:bg-[#6a5dc4] text-white text-sm font-medium flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                Cetak Kartu ({selectedIds.length})
+              </button>
+            )}
+
             <button
               type="button"
               onClick={openCreateMemberModal}
@@ -459,6 +509,15 @@ export function MemberPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wider text-slate-400">
+                    <th className="py-3 px-3 w-10">
+                      <input
+                        type="checkbox"
+                        checked={allChecked}
+                        onChange={toggleSelectAll}
+                        aria-label="Pilih semua member"
+                        className="rounded accent-[#1c1c1e] cursor-pointer"
+                      />
+                    </th>
                     <th className="py-3 px-3">Member & Kontak</th>
                     <th className="py-3 px-3">No. Member / Kartu</th>
                     <th className="py-3 px-3">Tipe & Departemen</th>
@@ -473,6 +532,15 @@ export function MemberPage() {
                     const isActive = m.status === 'active';
                     return (
                       <tr key={m.id} className="hover:bg-[#F5F6FA]/60 transition">
+                        <td className="py-3 px-3">
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.includes(m.id)}
+                            onChange={() => toggleSelectOne(m.id)}
+                            aria-label={`Pilih ${m.name}`}
+                            className="rounded accent-[#1c1c1e] cursor-pointer"
+                          />
+                        </td>
                         <td className="py-3 px-3">
                           <div className="font-semibold text-xs text-[#1c1c1e]">{m.name}</div>
                           <div className="text-[11px] text-slate-400">
@@ -524,6 +592,14 @@ export function MemberPage() {
                         </td>
                         <td className="py-3 px-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setPrintingMembers([m])}
+                              className="w-8 h-8 rounded-xl bg-[#7c6fd6]/10 hover:bg-[#7c6fd6]/20 text-[#7c6fd6] flex items-center justify-center cursor-pointer"
+                              title="Kartu & QR Member"
+                            >
+                              <QrCode className="w-3.5 h-3.5" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => openEditMemberModal(m)}
@@ -1136,6 +1212,16 @@ export function MemberPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* MODAL CETAK KARTU & QR MEMBER */}
+      {printingMembers && printingMembers.length > 0 && (
+        <MemberCardModal
+          members={printingMembers}
+          outletName={outletInfo?.name ?? 'NERACA POS'}
+          outletAddress={outletInfo?.address}
+          onClose={() => setPrintingMembers(null)}
+        />
       )}
     </div>
   );

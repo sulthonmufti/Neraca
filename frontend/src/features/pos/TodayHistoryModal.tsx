@@ -54,6 +54,7 @@ interface TodaySale {
     id: number;
     payment_method_id: number;
     amount: number;
+    reference?: string | null;
     payment_method?: { id: number; name: string; type: string };
   }[];
 }
@@ -136,6 +137,7 @@ export function TodayHistoryModal({
     queryClient.invalidateQueries({ queryKey: ['report-sales-history'] });
     queryClient.invalidateQueries({ queryKey: ['report-summary'] });
     queryClient.invalidateQueries({ queryKey: ['inventory-stocks'] });
+    queryClient.invalidateQueries({ queryKey: ['core-notifications'] });
   };
 
   // Mutation: Void Transaksi
@@ -259,6 +261,8 @@ export function TodayHistoryModal({
     onReprint({
       receipt_no: sale.receipt_no,
       sold_at: sale.sold_at,
+      cashier_name: sale.cashier_name,
+      member_name: sale.member?.name ?? null,
       items: sale.items.map((it) => ({
         name_snapshot: it.name_snapshot,
         qty: Number(it.qty),
@@ -270,6 +274,11 @@ export function TodayHistoryModal({
       paid_total: Number(sale.paid_total),
       change_total: Number(sale.change_total),
       payment_method_name: methodLabel,
+      payments: sale.payments.map((p) => ({
+        method_name: p.payment_method?.name ?? 'Bayar',
+        amount: Number(p.amount),
+        reference: p.reference ?? null,
+      })),
     });
   };
 

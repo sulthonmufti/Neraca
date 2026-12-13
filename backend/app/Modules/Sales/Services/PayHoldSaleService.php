@@ -45,17 +45,13 @@ class PayHoldSaleService
                 throw new HttpException(422, 'Tidak ada shift kasir yang aktif untuk memproses pembayaran.');
             }
 
-            //Hitung Pembayaran
-            $paidTotal = 0;
-            foreach ($data['payments'] as $payment) {
-                $paidTotal += (int) $payment['amount'];
-            }
-
-            if ($paidTotal < $sale->grand_total) {
-                throw new HttpException(422, "Jumlah pembayaran ({$paidTotal}) kurang dari total tagihan ({$sale->grand_total}).");
-            }
-
-            $changeTotal = max(0, $paidTotal - $sale->grand_total);
+            // Validasi & Hitung Pembayaran (Tunggal maupun Split Payment)
+            $paymentSummary = $this->createSaleService->validateAndSummarizePayments(
+                $data['payments'] ?? [],
+                (int) $sale->grand_total
+            );
+            $paidTotal = $paymentSummary['paid_total'];
+            $changeTotal = $paymentSummary['change_total'];
 
             //Update Status Transaksi menjadi Completed
             $sale->update([
@@ -81,7 +77,7 @@ class PayHoldSaleService
             //Simpan Payments & Mutasi Kas Laci
             $this->createSaleService->processPayments($data['payments'], $sale, $shift, $cashierId, $changeTotal);
 
-            return $sale->load(['items', 'payments', 'cashier']);
+            return $sale->load(['items', 'payments.paymentMethod', 'cashier']);
         });
     }
 }
