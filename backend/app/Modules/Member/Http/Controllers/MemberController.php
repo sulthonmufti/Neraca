@@ -199,9 +199,9 @@ class MemberController extends Controller
     public function lookupByCode(Request $request): JsonResponse
     {
         $tenantId = $request->user()->tenant_id;
-        $code = $request->query('code');
+        $code = trim((string) $request->query('code', ''));
 
-        if (!$code) {
+        if ($code === '') {
             return response()->json([
                 'success' => false,
                 'message' => 'Parameter code (nomor kartu / QR / nomor member) wajib diisi.',
@@ -212,8 +212,8 @@ class MemberController extends Controller
             ->where('tenant_id', $tenantId)
             ->where('status', 'active')
             ->where(function ($q) use ($code) {
-                $q->where('card_code', $code)
-                    ->orWhere('member_no', $code)
+                $q->whereRaw('LOWER(card_code) = LOWER(?)', [$code])
+                    ->orWhereRaw('LOWER(member_no) = LOWER(?)', [$code])
                     ->orWhere('phone', $code);
             })
             ->first();
