@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { Download, Loader2, Printer, QrCode, X } from 'lucide-react';
+import { ChevronDown, CreditCard, Download, Loader2, Printer, QrCode, X } from 'lucide-react';
 
 export interface PrintableMember {
   id: number;
@@ -36,12 +36,278 @@ const escapeHtml = (str: string) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
+const drawRoundedRect = (
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) => {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+};
+
+const truncateText = (ctx: CanvasRenderingContext2D, text: string, maxWidth: number) => {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let result = text;
+  while (result.length > 0 && ctx.measureText(`${result}…`).width > maxWidth) {
+    result = result.slice(0, -1);
+  }
+  return `${result}…`;
+};
+
+const wrapTextLines = (
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number
+): string[] => {
+  const words = text.trim().split(/\s+/);
+  const lines: string[] = [];
+  let current = '';
+
+  for (const word of words) {
+    const test = current ? `${current} ${word}` : word;
+    if (ctx.measureText(test).width <= maxWidth) {
+      current = test;
+    } else {
+      if (current) lines.push(current);
+      current = word;
+      if (lines.length === maxLines - 1) break;
+    }
+  }
+  if (current && lines.length < maxLines) {
+    lines.push(current);
+  }
+
+  return lines.slice(0, maxLines).map((line, idx) =>
+    idx === maxLines - 1 ? truncateText(ctx, line, maxWidth) : line
+  );
+};
+
+const loadImage = (src: string) =>
+  new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+
+const triggerFileDownload = (href: string, filename: string) => {
+  const link = document.createElement('a');
+  link.href = href;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+};
+
+async function renderMemberCardToPng(
+  member: PrintableMember,
+  qrDataUrl: string,
+  outletName: string,
+  outletAddress: string | null | undefined,
+  theme: 'dark' | 'light'
+): Promise<string> {
+  // Ukuran standar CR80 pada 300 DPI (85.6mm x 54mm = 1011 x 638 px)
+  const W = 1011;
+  const H = 638;
+  const isDark = theme === 'dark';
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas tidak tersedia');
+
+  // 1. Latar Belakang Kartu
+  drawRoundedRect(ctx, 0, 0, W, H, 40);
+  if (isDark) {
+    const grad = ctx.createLinearGradient(0, 0, W, H);
+    grad.addColorStop(0, '#1c1c1e');
+    grad.addColorStop(1, '#2a2740');
+    ctx.fillStyle = grad;
+  } else {
+    ctx.fillStyle = '#ffffff';
+  }
+  ctx.fill();
+
+  if (!isDark) {
+    drawRoundedRect(ctx, 2, 2, W - 4, H - 4, 38);
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  }
+
+  const fontSans = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  const fontMono = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+
+  const padX = 56;
+  const leftMaxW = 580;
+
+  // 2. Header Outlet
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = isDark ? '#ffffff' : '#1c1c1e';
+  ctx.font = `800 34px ${fontSans}`;
+  ctx.fillText(truncateText(ctx, (outletName || 'NERACA POS').toUpperCase(), leftMaxW), padX, 88);
+
+  ctx.fillStyle = isDark ? '#94a3b8' : '#64748b';
+  ctx.font = `500 20px ${fontSans}`;
+  ctx.fillText(
+    truncateText(ctx, outletAddress || 'KARTU ANGGOTA RESMI', leftMaxW),
+    padX,
+    120
+  );
+
+  // 3. Badge Tipe & Diskon
+  const typeLabel = (member.member_type?.name || 'MEMBER').toUpperCase();
+  const discount = Number(member.member_type?.discount_percent ?? 0);
+
+  let badgeX = padX;
+  const badgeY = 210;
+  const badgeH = 38;
+
+  ctx.font = `700 18px ${fontSans}`;
+  const typeTextW = ctx.measureText(typeLabel).width;
+  const typePillW = typeTextW + 34;
+
+  drawRoundedRect(ctx, badgeX, badgeY, typePillW, badgeH, 19);
+  ctx.fillStyle = '#7c6fd6';
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(typeLabel, badgeX + 17, badgeY + badgeH / 2 + 1);
+  badgeX += typePillW + 14;
+
+  if (discount > 0) {
+    const discLabel = `Diskon ${discount}%`;
+    const discTextW = ctx.measureText(discLabel).width;
+    const discPillW = discTextW + 32;
+
+    drawRoundedRect(ctx, badgeX, badgeY, discPillW, badgeH, 19);
+    ctx.fillStyle = isDark ? 'rgba(16, 185, 129, 0.22)' : '#ecfdf5';
+    ctx.fill();
+
+    ctx.fillStyle = isDark ? '#6ee7b7' : '#047857';
+    ctx.fillText(discLabel, badgeX + 16, badgeY + badgeH / 2 + 1);
+  }
+
+  // 4. Nama Member & Departemen / NIP
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = isDark ? '#ffffff' : '#1c1c1e';
+  ctx.font = `700 44px ${fontSans}`;
+  const nameLines = wrapTextLines(ctx, member.name, leftMaxW, 2);
+  let textY = 304;
+  nameLines.forEach((line) => {
+    ctx.fillText(line, padX, textY);
+    textY += 54;
+  });
+
+  const metaText = [
+    member.department?.name,
+    member.employee_no ? `NIP: ${member.employee_no}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  if (metaText) {
+    ctx.fillStyle = isDark ? '#cbd5e1' : '#64748b';
+    ctx.font = `500 22px ${fontSans}`;
+    ctx.fillText(truncateText(ctx, metaText, leftMaxW), padX, textY + 2);
+  }
+
+  // 5. Footer Kiri (Garis Putus-Putus, No. Member, Tahun Gabung)
+  const footerLineY = 528;
+  ctx.save();
+  ctx.setLineDash([8, 8]);
+  ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.22)' : '#cbd5e1';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(padX, footerLineY);
+  ctx.lineTo(padX + leftMaxW, footerLineY);
+  ctx.stroke();
+  ctx.restore();
+
+  const joinedYear = member.joined_at
+    ? new Date(member.joined_at).getFullYear()
+    : new Date().getFullYear();
+
+  ctx.fillStyle = isDark ? '#ffffff' : '#1c1c1e';
+  ctx.font = `700 28px ${fontMono}`;
+  ctx.textAlign = 'left';
+  ctx.fillText(member.member_no, padX, 578);
+
+  ctx.fillStyle = isDark ? '#94a3b8' : '#64748b';
+  ctx.font = `500 20px ${fontSans}`;
+  ctx.textAlign = 'right';
+  ctx.fillText(`Sejak ${joinedYear}`, padX + leftMaxW, 578);
+
+  // 6. Kolom Kanan (Kotak QR + Card Code + Label Scan)
+  const qrBoxSize = 264;
+  const qrBoxX = W - padX - qrBoxSize;
+  const qrBoxY = 128;
+  const rightCenterX = qrBoxX + qrBoxSize / 2;
+
+  drawRoundedRect(ctx, qrBoxX, qrBoxY, qrBoxSize, qrBoxSize, 26);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+
+  if (!isDark) {
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+
+  const qrImg = await loadImage(qrDataUrl);
+  const qrPad = 14;
+  ctx.drawImage(
+    qrImg,
+    qrBoxX + qrPad,
+    qrBoxY + qrPad,
+    qrBoxSize - qrPad * 2,
+    qrBoxSize - qrPad * 2
+  );
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = isDark ? '#e2e8f0' : '#475569';
+  ctx.font = `600 19px ${fontMono}`;
+  ctx.fillText(truncateText(ctx, member.card_code, qrBoxSize + 16), rightCenterX, 434);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `600 15px ${fontSans}`;
+  ctx.fillText('SCAN DI KASIR', rightCenterX, 466);
+
+  return canvas.toDataURL('image/png');
+}
+
 export function MemberCardModal({ members, outletName, outletAddress, onClose }: Props) {
   const [qrMap, setQrMap] = useState<Record<number, string>>({});
   const [loadingQr, setLoadingQr] = useState(true);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
   const [cardTheme, setCardTheme] = useState<'dark' | 'light'>('dark');
 
+  const downloadMenuRef = useRef<HTMLDivElement | null>(null);
   const isSingle = members.length === 1;
+
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (downloadMenuRef.current && !downloadMenuRef.current.contains(e.target as Node)) {
+        setDownloadMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -51,7 +317,7 @@ export function MemberCardModal({ members, outletName, outletAddress, onClose }:
       members.map(async (m) => {
         const codeValue = m.card_code || m.member_no;
         const dataUrl = await QRCode.toDataURL(codeValue, {
-          width: 240,
+          width: 480,
           margin: 1,
           errorCorrectionLevel: 'M',
           color: {
@@ -77,16 +343,42 @@ export function MemberCardModal({ members, outletName, outletAddress, onClose }:
     };
   }, [members]);
 
-  const handleDownloadQr = (member: PrintableMember) => {
-    const dataUrl = qrMap[member.id];
-    if (!dataUrl) return;
+  const handleDownloadQrPng = async () => {
+    setDownloadMenuOpen(false);
+    setDownloading(true);
+    try {
+      for (const m of members) {
+        const dataUrl = qrMap[m.id];
+        if (!dataUrl) continue;
+        triggerFileDownload(dataUrl, `QR_${m.member_no}_${m.name.replace(/\s+/g, '_')}.png`);
+        if (members.length > 1) {
+          await new Promise((r) => setTimeout(r, 150));
+        }
+      }
+    } finally {
+      setDownloading(false);
+    }
+  };
 
-    const link = document.createElement('a');
-    link.href = dataUrl;
-    link.download = `QR_${member.member_no}_${member.name.replace(/\s+/g, '_')}.png`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const handleDownloadCardPng = async () => {
+    setDownloadMenuOpen(false);
+    setDownloading(true);
+    try {
+      for (const m of members) {
+        const qrUrl = qrMap[m.id];
+        if (!qrUrl) continue;
+        const cardPng = await renderMemberCardToPng(m, qrUrl, outletName, outletAddress, cardTheme);
+        triggerFileDownload(
+          cardPng,
+          `Kartu_Member_${m.member_no}_${m.name.replace(/\s+/g, '_')}.png`
+        );
+        if (members.length > 1) {
+          await new Promise((r) => setTimeout(r, 200));
+        }
+      }
+    } finally {
+      setDownloading(false);
+    }
   };
 
   const handlePrint = (layout: 'cr80' | 'a4') => {
@@ -94,7 +386,7 @@ export function MemberCardModal({ members, outletName, outletAddress, onClose }:
     iframe.style.position = 'fixed';
     iframe.style.left = '-9999px';
     iframe.style.top = '0';
-    iframe.style.width = layout === 'cr80' ? '86mm' : '210mm';
+    iframe.style.width = layout === 'cr80' ? '85.6mm' : '210mm';
     iframe.style.height = '0';
     iframe.style.border = '0';
     document.body.appendChild(iframe);
@@ -110,7 +402,9 @@ export function MemberCardModal({ members, outletName, outletAddress, onClose }:
         const typeLabel = escapeHtml(m.member_type?.name || 'Member');
         const deptLabel = m.department?.name ? escapeHtml(m.department.name) : '';
         const empLabel = m.employee_no ? ` · NIP: ${escapeHtml(m.employee_no)}` : '';
-        const joinedYear = m.joined_at ? new Date(m.joined_at).getFullYear() : new Date().getFullYear();
+        const joinedYear = m.joined_at
+          ? new Date(m.joined_at).getFullYear()
+          : new Date().getFullYear();
 
         return `
           <div class="card-slot">
@@ -118,7 +412,11 @@ export function MemberCardModal({ members, outletName, outletAddress, onClose }:
               <div class="card-left">
                 <div>
                   <div class="brand-name">${safeOutletName}</div>
-                  ${safeOutletAddr ? `<div class="brand-sub">${safeOutletAddr}</div>` : '<div class="brand-sub">KARTU ANGGOTA RESMI</div>'}
+                  ${
+                    safeOutletAddr
+                      ? `<div class="brand-sub">${safeOutletAddr}</div>`
+                      : '<div class="brand-sub">KARTU ANGGOTA RESMI</div>'
+                  }
                 </div>
 
                 <div class="member-info">
@@ -127,7 +425,13 @@ export function MemberCardModal({ members, outletName, outletAddress, onClose }:
                     ${discount > 0 ? `<span class="disc-badge">Diskon ${discount}%</span>` : ''}
                   </div>
                   <div class="member-name">${escapeHtml(m.name)}</div>
-                  ${deptLabel ? `<div class="member-meta">${deptLabel}${empLabel}</div>` : (empLabel ? `<div class="member-meta">${empLabel.slice(3)}</div>` : '')}
+                  ${
+                    deptLabel
+                      ? `<div class="member-meta">${deptLabel}${empLabel}</div>`
+                      : empLabel
+                      ? `<div class="member-meta">${empLabel.slice(3)}</div>`
+                      : ''
+                  }
                 </div>
 
                 <div class="card-footer">
@@ -174,14 +478,22 @@ export function MemberCardModal({ members, outletName, outletAddress, onClose }:
             .sheet {
               ${
                 layout === 'cr80'
-                  ? 'width: 85.6mm;'
+                  ? 'width: 85.6mm; display: block;'
                   : 'display: grid; grid-template-columns: repeat(2, 85.6mm); gap: 6mm 8mm; justify-content: center;'
               }
             }
             .card-slot {
               break-inside: avoid;
               page-break-inside: avoid;
-              ${layout === 'a4' ? 'padding: 1.5mm; border: 0.3mm dashed #cbd5e1; border-radius: 4mm;' : ''}
+              ${
+                layout === 'cr80'
+                  ? 'width: 85.6mm; height: 54mm; overflow: hidden; break-after: page; page-break-after: always;'
+                  : 'padding: 1.5mm; border: 0.3mm dashed #cbd5e1; border-radius: 4mm;'
+              }
+            }
+            .card-slot:last-child {
+              break-after: auto;
+              page-break-after: auto;
             }
             .member-card {
               width: 85.6mm;
@@ -376,7 +688,7 @@ export function MemberCardModal({ members, outletName, outletAddress, onClose }:
           </button>
         </div>
 
-        {/* Pilihan Tema Kartu */}
+        {/* Pilihan Tema & Dropdown Unduh PNG */}
         <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100 shrink-0">
           <div className="flex items-center gap-1.5 bg-[#F5F6FA] p-1 rounded-xl text-xs font-semibold">
             <button
@@ -399,17 +711,51 @@ export function MemberCardModal({ members, outletName, outletAddress, onClose }:
             </button>
           </div>
 
-          {isSingle && (
+          <div ref={downloadMenuRef} className="relative">
             <button
               type="button"
-              disabled={loadingQr || !qrMap[members[0].id]}
-              onClick={() => handleDownloadQr(members[0])}
+              disabled={loadingQr || downloading}
+              onClick={() => setDownloadMenuOpen((prev) => !prev)}
               className="h-9 px-3.5 rounded-xl bg-[#F5F6FA] hover:bg-slate-200 text-[#1c1c1e] text-xs font-medium flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
-              Unduh QR (PNG)
+              {downloading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              <span>Unduh PNG</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-slate-500 transition ${
+                  downloadMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
             </button>
-          )}
+
+            {downloadMenuOpen && (
+              <div className="absolute right-0 mt-1.5 w-52 bg-white rounded-2xl shadow-[0_12px_32px_rgba(20,20,40,0.14)] border border-slate-100 p-1.5 z-20">
+                <button
+                  type="button"
+                  onClick={handleDownloadCardPng}
+                  className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-[#1c1c1e] hover:bg-[#F5F6FA] flex items-center gap-2 cursor-pointer"
+                >
+                  <CreditCard className="w-3.5 h-3.5 text-[#7c6fd6]" />
+                  <span>
+                    {isSingle ? 'Unduh Kartu (PNG)' : `Unduh ${members.length} Kartu (PNG)`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadQrPng}
+                  className="w-full px-3 py-2 rounded-xl text-left text-xs font-medium text-[#1c1c1e] hover:bg-[#F5F6FA] flex items-center gap-2 cursor-pointer"
+                >
+                  <QrCode className="w-3.5 h-3.5 text-slate-600" />
+                  <span>
+                    {isSingle ? 'Unduh QR (PNG)' : `Unduh ${members.length} QR (PNG)`}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Pratinjau Kartu */}
@@ -472,14 +818,19 @@ export function MemberCardModal({ members, outletName, outletAddress, onClose }:
                             </span>
                           )}
                         </div>
-                        <div className="text-sm font-bold leading-tight line-clamp-2">{m.name}</div>
+                        <div className="text-sm font-bold leading-tight line-clamp-2">
+                          {m.name}
+                        </div>
                         {(m.department?.name || m.employee_no) && (
                           <div
                             className={`text-[10px] mt-0.5 truncate ${
                               cardTheme === 'dark' ? 'text-slate-300' : 'text-slate-500'
                             }`}
                           >
-                            {[m.department?.name, m.employee_no ? `NIP: ${m.employee_no}` : null]
+                            {[
+                              m.department?.name,
+                              m.employee_no ? `NIP: ${m.employee_no}` : null,
+                            ]
                               .filter(Boolean)
                               .join(' · ')}
                           </div>
@@ -521,11 +872,7 @@ export function MemberCardModal({ members, outletName, outletAddress, onClose }:
                       >
                         {m.card_code}
                       </div>
-                      <div
-                        className={`text-[8px] tracking-widest uppercase ${
-                          cardTheme === 'dark' ? 'text-slate-400' : 'text-slate-400'
-                        }`}
-                      >
+                      <div className="text-[8px] tracking-widest uppercase text-slate-400">
                         SCAN DI KASIR
                       </div>
                     </div>
@@ -546,17 +893,15 @@ export function MemberCardModal({ members, outletName, outletAddress, onClose }:
             Tutup
           </button>
 
-          {isSingle && (
-            <button
-              type="button"
-              disabled={loadingQr}
-              onClick={() => handlePrint('cr80')}
-              className="px-4 h-10 rounded-xl bg-[#F5F6FA] hover:bg-slate-200 text-[#1c1c1e] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              Cetak Ukuran Kartu (CR80)
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={loadingQr}
+            onClick={() => handlePrint('cr80')}
+            className="px-4 h-10 rounded-xl bg-[#F5F6FA] hover:bg-slate-200 text-[#1c1c1e] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            {isSingle ? 'Cetak Kartu (CR80)' : `Cetak CR80 (${members.length} Hal)`}
+          </button>
 
           <button
             type="button"
