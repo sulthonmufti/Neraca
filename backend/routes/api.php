@@ -92,6 +92,7 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
     Route::post('/catalog/products', [CatalogManagementController::class, 'storeProduct']);
     Route::put('/catalog/products/{id}', [CatalogManagementController::class, 'updateProduct']);
     Route::delete('/catalog/products/{id}', [CatalogManagementController::class, 'destroyProduct']);
+    Route::post('/catalog/products/import', [CatalogManagementController::class, 'importProducts']);
 
     // Endpoint Core, Bootstrap & Pengaturan (Settings)
     Route::get('/bootstrap', [CoreController::class, 'bootstrap']);
