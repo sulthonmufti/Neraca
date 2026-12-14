@@ -823,6 +823,55 @@ class CoreController extends Controller
             }
         }
 
+        // 5. Impor Katalog Produk 7 Hari Terakhir (catalog.manage)
+        if ($can('catalog.manage')) {
+            $tenantUserIds = User::withTrashed()
+                ->where('tenant_id', $tenantId)
+                ->pluck('id');
+
+            $recentImports = Activity::query()
+                ->with('causer:id,name')
+                ->where('log_name', 'catalog')
+                ->whereIn('causer_id', $tenantUserIds)
+                ->where('created_at', '>=', $since7d)
+                ->orderByDesc('created_at')
+                ->limit(6)
+                ->get();
+
+            foreach ($recentImports as $log) {
+                $props = $log->properties ? $log->properties->toArray() : [];
+                $created = (int) ($props['created'] ?? 0);
+                $updated = (int) ($props['updated'] ?? 0);
+                $skipped = (int) ($props['skipped'] ?? 0);
+                $failed = (int) ($props['failed'] ?? 0);
+                $causerName = $log->causer?->name ?? 'Admin';
+
+                $parts = [];
+                if ($created > 0) {
+                    $parts[] = "{$created} baru";
+                }
+                if ($updated > 0) {
+                    $parts[] = "{$updated} diperbarui";
+                }
+                if ($skipped > 0) {
+                    $parts[] = "{$skipped} dilewati";
+                }
+                if ($failed > 0) {
+                    $parts[] = "{$failed} gagal";
+                }
+
+                $notifications[] = [
+                    'id' => "catalog_import:{$log->id}",
+                    'type' => 'catalog_import',
+                    'severity' => $failed > 0 ? 'warning' : 'info',
+                    'title' => 'Impor Produk Selesai',
+                    'message' => (count($parts) > 0 ? implode(', ', $parts) : $log->description) . " · oleh {$causerName}",
+                    'action_url' => '/catalog', // sesuaikan jika path route halaman Produk Anda '/products'
+                    'created_at' => $log->created_at?->toIso8601String() ?? $now->toIso8601String(),
+                ];
+            }
+        }
+
         // Urutkan terbaru di atas
         usort($notifications, function ($a, $b) {
             return strtotime((string) $b['created_at']) <=> strtotime((string) $a['created_at']);
