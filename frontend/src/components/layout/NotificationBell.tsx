@@ -15,6 +15,7 @@ import {
   PackageX,
   PauseCircle,
   RotateCcw,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuthStore } from '../../stores/authStore';
@@ -95,6 +96,12 @@ const renderNotifIcon = (type: string) => {
       return (
         <div className="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
           <ArrowLeftRight className="w-4 h-4" />
+        </div>
+      );
+    case 'catalog_import':
+      return (
+        <div className="w-8 h-8 rounded-xl bg-[#7c6fd6]/15 text-[#7c6fd6] flex items-center justify-center shrink-0">
+          <FileSpreadsheet className="w-4 h-4" />
         </div>
       );
     default:
