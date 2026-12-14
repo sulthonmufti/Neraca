@@ -11,9 +11,12 @@ import {
   Ruler,
   Search,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import { useAuthStore } from '../../stores/authStore';
+import { ImportProductModal } from './ImportProductModal';
 
 interface Category {
   id: number;
@@ -83,6 +86,8 @@ const KIND_LABELS: Record<Product['kind'], string> = {
 
 export function CatalogPage() {
   const queryClient = useQueryClient();
+  const outletId = useAuthStore((s) => s.outletId);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'products' | 'categories' | 'units'>('products');
 
   // Filter Produk
@@ -412,6 +417,15 @@ export function CatalogPage() {
                 </option>
               ))}
             </select>
+
+            <button
+              type="button"
+              onClick={() => setImportModalOpen(true)}
+              className="h-11 px-4 rounded-xl bg-[#F5F6FA] hover:bg-slate-200 text-[#1c1c1e] text-sm font-medium flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+            >
+              <Upload className="w-4 h-4 text-[#7c6fd6]" />
+              Impor Excel/CSV
+            </button>
 
             <button
               type="button"
@@ -909,6 +923,14 @@ export function CatalogPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* MODAL IMPOR PRODUK EXCEL / CSV */}
+      {importModalOpen && (
+        <ImportProductModal
+          outletId={outletId}
+          onClose={() => setImportModalOpen(false)}
+        />
       )}
     </div>
   );
