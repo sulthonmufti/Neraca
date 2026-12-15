@@ -277,6 +277,11 @@ class SaleController extends Controller
                 'data' => $sale,
             ], 201);
 
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], $e->getStatusCode());
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
@@ -488,6 +493,11 @@ class SaleController extends Controller
                 'message' => 'Pembayaran hold bill berhasil diproses',
                 'data' => $sale,
             ], 200);
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], $e->getStatusCode());
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
