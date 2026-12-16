@@ -8,6 +8,8 @@ use App\Modules\Catalog\Models\ProductVariant;
 use App\Modules\Core\Models\PaymentMethod;
 use App\Modules\Inventory\Services\RecordStockMovementService;
 use App\Modules\Member\Models\Member;
+use App\Modules\Member\Models\MemberWallet;
+use App\Modules\Member\Models\WalletTransaction;
 use App\Modules\Sales\Models\ReceiptCounter;
 use App\Modules\Sales\Models\Sale;
 use Carbon\Carbon;
@@ -30,9 +32,9 @@ class CreateSaleService
 
     public function execute(array $data, int $cashierId, int $tenantId): Sale
     {
-        //Idempotency Check: Jika UUID sudah ada, kembalikan transaksi sebelumnya
+        // Idempotency Check: Jika UUID sudah ada, kembalikan transaksi sebelumnya
         $clientUuid = $data['uuid'] ?? (string) Str::uuid();
-        $existingSale = Sale::with(['items', 'payments', 'cashier', 'member.memberType'])
+        $existingSale = Sale::with(['items', 'payments.paymentMethod', 'cashier', 'member.memberType', 'member.wallet'])
             ->where('uuid', $clientUuid)
             ->first();
 
@@ -45,7 +47,7 @@ class CreateSaleService
             $isHold = ($data['status'] ?? 'completed') === 'hold';
             $today = Carbon::now('Asia/Jakarta')->toDateString();
 
-            //Cari Shift Aktif
+            // Cari Shift Aktif
             /** @var Shift|null $shift */
             $shift = null;
             if (!empty($data['shift_id'])) {
@@ -66,7 +68,7 @@ class CreateSaleService
                     ->first();
             }
 
-            //Generate Nomor Struk Atomik Harian per Outlet
+            // Generate Nomor Struk Atomik Harian per Outlet
             /** @var ReceiptCounter $counter */
             $counter = ReceiptCounter::lockForUpdate()->firstOrCreate(
                 ['outlet_id' => $outletId, 'counter_date' => $today],
@@ -75,7 +77,7 @@ class CreateSaleService
             $counter->increment('last_number');
             $receiptNo = sprintf('INV-%s-%05d', str_replace('-', '', $today), $counter->last_number);
 
-            //Hitung Total dari Items
+            // Hitung Total dari Items
             $subtotal = 0;
             $itemsData = [];
 
@@ -102,7 +104,7 @@ class CreateSaleService
                 ];
             }
 
-            // --- TAMBAHAN MODUL MEMBER: Cek Member & Hitung Diskon Otomatis ---
+            // Cek Member & Hitung Diskon Otomatis
             $memberId = $data['member_id'] ?? null;
             $memberDiscountAmount = 0;
 
@@ -123,7 +125,6 @@ class CreateSaleService
                     );
                 }
             }
-            // -----------------------------------------------------------------
 
             $discountTotal = $data['discount_total'] ?? $memberDiscountAmount;
             $taxTotal = $data['tax_total'] ?? 0;
@@ -136,13 +137,14 @@ class CreateSaleService
             if (!$isHold) {
                 $paymentSummary = $this->validateAndSummarizePayments(
                     $data['payments'] ?? [],
-                    $grandTotal
+                    $grandTotal,
+                    $memberId ? (int) $memberId : null
                 );
                 $paidTotal = $paymentSummary['paid_total'];
                 $changeTotal = $paymentSummary['change_total'];
             }
 
-            //Simpan Header Transaksi (Sales) dengan member_id
+            // Simpan Header Transaksi (Sales)
             $sale = Sale::create([
                 'uuid' => $clientUuid,
                 'tenant_id' => $tenantId,
@@ -166,33 +168,33 @@ class CreateSaleService
                 'sold_at' => $data['sold_at'] ?? now(),
             ]);
 
-            // 6. Simpan Sale Items
+            // Simpan Sale Items
             foreach ($itemsData as &$itemRecord) {
                 $itemRecord['sale_id'] = $sale->id;
             }
             DB::table('sale_items')->insert($itemsData);
 
-            // JIKA STATUS HOLD: Jangan potong stok dan jangan catat pembayaran/kas
+            // Jika status HOLD: jangan potong stok, saldo member, maupun kas
             if ($isHold) {
-                return $sale->load(['items', 'cashier', 'member.memberType']);
+                return $sale->load(['items', 'cashier', 'member.memberType', 'member.wallet']);
             }
 
-            //Jika COMPLETED: Potong Stok & Catat Ledger Inventory
+            // Jika COMPLETED: potong stok & catat ledger inventory
             $this->deductStock($data['items'], $outletId, $sale, $cashierId);
 
-            //Simpan Payments & Catat Aliran Kas Shift
+            // Simpan pembayaran, potong saldo member (jika ada), & catat aliran kas shift
             $this->processPayments($data['payments'] ?? [], $sale, $shift, $cashierId, $changeTotal);
 
-            return $sale->load(['items', 'payments.paymentMethod', 'cashier', 'member.memberType']);
+            return $sale->load(['items', 'payments.paymentMethod', 'cashier', 'member.memberType', 'member.wallet']);
         });
     }
 
     /**
-     * Validasi pembayaran tunggal maupun split payment agar kas tunai & non-tunai selalu klop
+     * Validasi pembayaran tunggal maupun split payment agar kas tunai, non-tunai, & saldo member selalu klop
      *
-     * @return array{paid_total: int, cash_total: int, non_cash_total: int, change_total: int}
+     * @return array{paid_total: int, cash_total: int, non_cash_total: int, wallet_total: int, change_total: int}
      */
-    public function validateAndSummarizePayments(array $payments, int $grandTotal): array
+    public function validateAndSummarizePayments(array $payments, int $grandTotal, ?int $memberId = null): array
     {
         if (empty($payments)) {
             throw new HttpException(422, 'Minimal satu metode pembayaran wajib diisi.');
@@ -204,6 +206,7 @@ class CreateSaleService
         $paidTotal = 0;
         $cashTotal = 0;
         $nonCashTotal = 0;
+        $walletTotal = 0;
 
         foreach ($payments as $payment) {
             $amount = (int) ($payment['amount'] ?? 0);
@@ -217,6 +220,17 @@ class CreateSaleService
             $method = $paymentMethods->get($payment['payment_method_id']);
             if (!$method || !$method->is_active) {
                 throw new HttpException(422, 'Metode pembayaran tidak ditemukan atau sedang nonaktif.');
+            }
+
+            if ($method->type === 'member_credit') {
+                throw new HttpException(422, 'Metode Kasbon Member belum diaktifkan.');
+            }
+
+            if ($method->type === 'member_balance') {
+                if (!$memberId) {
+                    throw new HttpException(422, 'Pilih member terlebih dahulu untuk membayar menggunakan Saldo Member.');
+                }
+                $walletTotal += $amount;
             }
 
             $paidTotal += $amount;
@@ -245,6 +259,7 @@ class CreateSaleService
             'paid_total' => $paidTotal,
             'cash_total' => $cashTotal,
             'non_cash_total' => $nonCashTotal,
+            'wallet_total' => $walletTotal,
             'change_total' => max(0, $paidTotal - $grandTotal),
         ];
     }
@@ -298,7 +313,7 @@ class CreateSaleService
     }
 
     /**
-     * Memproses pembayaran dan kas laci shift
+     * Memproses pembayaran, saldo member, dan kas laci shift
      */
     public function processPayments(array $payments, Sale $sale, ?Shift $shift, int $userId, int $changeTotal): void
     {
@@ -307,6 +322,8 @@ class CreateSaleService
 
         $cashReceived = 0;
         $nonCashTotal = 0;
+        $walletAmount = 0;
+        $walletMethodId = null;
 
         foreach ($payments as $payment) {
             $sale->payments()->create([
@@ -320,10 +337,52 @@ class CreateSaleService
 
             $method = $paymentMethods->get($payment['payment_method_id']);
             if ($method && $method->type === 'cash') {
-                $cashReceived += $payment['amount'];
+                $cashReceived += (int) $payment['amount'];
             } else {
-                $nonCashTotal += $payment['amount'];
+                $nonCashTotal += (int) $payment['amount'];
+                if ($method && $method->type === 'member_balance') {
+                    $walletAmount += (int) $payment['amount'];
+                    $walletMethodId = $method->id;
+                }
             }
+        }
+
+        // Potong Saldo Member (dengan SELECT ... FOR UPDATE) jika ada pembayaran member_balance
+        if ($walletAmount > 0) {
+            if (!$sale->member_id) {
+                throw new HttpException(422, 'Member wajib dipilih untuk pembayaran menggunakan Saldo Member.');
+            }
+
+            /** @var MemberWallet|null $wallet */
+            $wallet = MemberWallet::where('member_id', $sale->member_id)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$wallet || (int) $wallet->balance < $walletAmount) {
+                $available = (int) ($wallet?->balance ?? 0);
+                throw new HttpException(
+                    422,
+                    'Saldo member tidak mencukupi (tersedia: Rp ' . number_format($available, 0, ',', '.') . ').'
+                );
+            }
+
+            $newBalance = (int) $wallet->balance - $walletAmount;
+            $wallet->update(['balance' => $newBalance]);
+
+            WalletTransaction::create([
+                'tenant_id' => $sale->tenant_id,
+                'outlet_id' => $sale->outlet_id,
+                'member_id' => $sale->member_id,
+                'type' => 'payment',
+                'amount' => -1 * $walletAmount,
+                'balance_after' => $newBalance,
+                'sale_id' => $sale->id,
+                'payment_method_id' => $walletMethodId,
+                'reference' => $sale->receipt_no,
+                'note' => "Pembayaran transaksi #{$sale->receipt_no}",
+                'created_by' => $userId,
+                'created_at' => now(),
+            ]);
         }
 
         if ($shift) {

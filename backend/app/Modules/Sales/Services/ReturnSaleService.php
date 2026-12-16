@@ -7,6 +7,8 @@ use App\Modules\Cash\Services\RecordCashMovementService;
 use App\Modules\Catalog\Models\ProductVariant;
 use App\Modules\Core\Models\PaymentMethod;
 use App\Modules\Inventory\Services\RecordStockMovementService;
+use App\Modules\Member\Models\MemberWallet;
+use App\Modules\Member\Models\WalletTransaction;
 use App\Modules\Sales\Models\ReturnCounter;
 use App\Modules\Sales\Models\Sale;
 use App\Modules\Sales\Models\SaleReturn;
@@ -206,6 +208,40 @@ class ReturnSaleService
                         'return'
                     );
                 }
+            }
+
+            // 5. Jika Refund dikirim ke Saldo Member (member_balance)
+            if ($refundMethod && $refundMethod->type === 'member_balance' && $refundTotal > 0) {
+                if (!$sale->member_id) {
+                    throw new HttpException(422, 'Transaksi ini tidak memiliki member sehingga refund tidak dapat masuk ke Saldo Member.');
+                }
+
+                /** @var MemberWallet|null $wallet */
+                $wallet = MemberWallet::where('member_id', $sale->member_id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (!$wallet) {
+                    throw new HttpException(422, 'Dompet saldo member tidak ditemukan.');
+                }
+
+                $newBalance = (int) $wallet->balance + $refundTotal;
+                $wallet->update(['balance' => $newBalance]);
+
+                WalletTransaction::create([
+                    'tenant_id' => $sale->tenant_id,
+                    'outlet_id' => $sale->outlet_id,
+                    'member_id' => $sale->member_id,
+                    'type' => 'refund',
+                    'amount' => $refundTotal,
+                    'balance_after' => $newBalance,
+                    'sale_id' => $sale->id,
+                    'payment_method_id' => $refundMethod->id,
+                    'reference' => $saleReturn->return_no,
+                    'note' => "Refund retur #{$saleReturn->return_no} (Struk #{$sale->receipt_no})",
+                    'created_by' => $userId,
+                    'created_at' => now(),
+                ]);
             }
 
             activity('sales')

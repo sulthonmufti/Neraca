@@ -12,6 +12,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use App\Modules\Member\Models\WalletTransaction;
+use App\Modules\Member\Services\TopUpMemberWalletService;
 
 class MemberController extends Controller
 {
@@ -445,6 +447,72 @@ class MemberController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Member berhasil dihapus',
+        ]);
+    }
+
+    // --- MEMBER WALLET (SALDO PRABAYAR) ---
+    public function topup(Request $request, int $id, TopUpMemberWalletService $topUpService): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'outlet_id' => 'nullable|integer|exists:outlets,id',
+            'payment_method_id' => 'required|integer|exists:payment_methods,id',
+            'amount' => 'required|integer|min:1000',
+            'reference' => 'nullable|string|max:100',
+            'note' => 'nullable|string|max:255',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Validasi top-up saldo gagal',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        try {
+            $user = $request->user();
+            $tx = $topUpService->execute($id, $validator->validated(), $user->id, $user->tenant_id);
+
+            $member = Member::with(['memberType', 'department', 'wallet'])
+                ->where('tenant_id', $user->tenant_id)
+                ->find($id);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Top-up saldo member berhasil',
+                'data' => [
+                    'transaction' => $tx,
+                    'member' => $member,
+                ],
+            ], 201);
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], $e->getStatusCode());
+        }
+    }
+
+    public function walletTransactions(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $member = Member::with('wallet')
+            ->where('tenant_id', $tenantId)
+            ->findOrFail($id);
+
+        $transactions = WalletTransaction::with(['paymentMethod:id,name,type', 'creator:id,name', 'sale:id,receipt_no'])
+            ->where('tenant_id', $tenantId)
+            ->where('member_id', $member->id)
+            ->orderByDesc('id')
+            ->limit(100)
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'balance' => (int) ($member->wallet?->balance ?? 0),
+                'transactions' => $transactions,
+            ],
         ]);
     }
 }
