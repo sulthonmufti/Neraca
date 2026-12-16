@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -14,6 +14,7 @@ import {
   ShoppingBag,
   Trash2,
   UserCheck,
+  Wallet,
   X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -21,6 +22,7 @@ import { useAuthStore } from '../../stores/authStore';
 import { useCartStore, type CatalogItem } from '../../stores/cartStore';
 import { ReceiptModal, type OutletReceiptInfo, type ReceiptData } from './ReceiptModal';
 import { TodayHistoryModal } from './TodayHistoryModal';
+import { MemberWalletModal } from '../member/MemberWalletModal';
 
 interface Category {
   id: number;
@@ -44,6 +46,7 @@ interface HoldSale {
     name: string;
     member_no: string;
     member_type?: { discount_percent: number };
+    wallet?: { balance: number } | null;
   } | null;
   items: {
     id: number;
@@ -70,6 +73,14 @@ const formatRp = (n: number) =>
     maximumFractionDigits: 0,
   }).format(n);
 
+// Sembunyikan Kasbon (Tahap 2) & Saldo Member bila belum ada member
+const filterPaymentMethods = (list: PaymentMethod[], memberId: number | null) =>
+  list.filter((m) => {
+    if (m.type === 'member_credit') return false;
+    if (m.type === 'member_balance') return !!memberId;
+    return true;
+  });
+
 export function PosPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -90,6 +101,8 @@ export function PosPage() {
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<number | 'all'>('all');
   const [memberCode, setMemberCode] = useState('');
+  const [memberWalletBalance, setMemberWalletBalance] = useState<number>(0);
+  const [posWalletModalOpen, setPosWalletModalOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Modal Pembayaran (mendukung bayar tunggal maupun split payment)
@@ -101,6 +114,10 @@ export function PosPage() {
   const [holdModalOpen, setHoldModalOpen] = useState(false);
   const [todayHistoryOpen, setTodayHistoryOpen] = useState(false);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
+
+  useEffect(() => {
+    if (!member) setMemberWalletBalance(0);
+  }, [member]);
 
   // 1. Cek Shift Aktif
   const { data: currentShift, isLoading: loadingShift } = useQuery({
@@ -190,6 +207,7 @@ export function PosPage() {
           member_no: m.member_no,
           discount_percent: Number(m.member_type?.discount_percent ?? 0),
         });
+        setMemberWalletBalance(Number(m.wallet?.balance ?? 0));
         setMemberCode('');
       }
     } catch {
@@ -205,10 +223,28 @@ export function PosPage() {
 
   const activeTotalToPay = payingHoldSale ? Number(payingHoldSale.grand_total) : grandTotal;
 
+  const activeMemberIdForPay = payingHoldSale
+    ? payingHoldSale.member?.id ?? null
+    : member?.id ?? null;
+
+  const availablePaymentMethods = useMemo(
+    () => filterPaymentMethods(paymentMethods, activeMemberIdForPay),
+    [paymentMethods, activeMemberIdForPay]
+  );
+
+  // Batas saldo: keranjang aktif memakai saldo lokal; hold bill memakai saldo dari data hold (jika ada)
+  const holdWalletBalance = payingHoldSale?.member?.wallet?.balance;
+  const walletLimit: number | null = payingHoldSale
+    ? holdWalletBalance !== undefined
+      ? Number(holdWalletBalance)
+      : null
+    : memberWalletBalance;
+
   const paymentSummary = useMemo(() => {
     let totalPaid = 0;
     let cashTotal = 0;
     let nonCashTotal = 0;
+    let walletTotal = 0;
 
     for (const row of paymentRows) {
       const amt = Math.max(0, Math.round(Number(row.amount) || 0));
@@ -219,11 +255,15 @@ export function PosPage() {
       } else {
         nonCashTotal += amt;
       }
+      if (method?.type === 'member_balance') {
+        walletTotal += amt;
+      }
     }
 
     const remaining = Math.max(0, activeTotalToPay - totalPaid);
     const change = Math.max(0, totalPaid - activeTotalToPay);
     const nonCashExceeds = nonCashTotal > activeTotalToPay;
+    const walletExceeds = walletLimit !== null && walletTotal > walletLimit;
     const validRows = paymentRows.filter((r) => (Number(r.amount) || 0) > 0 || activeTotalToPay === 0);
 
     return {
@@ -233,12 +273,15 @@ export function PosPage() {
       remaining,
       change,
       nonCashExceeds,
+      walletTotal,
+      walletExceeds,
       canSubmit:
         validRows.length > 0 &&
         totalPaid >= activeTotalToPay &&
-        !nonCashExceeds,
+        !nonCashExceeds &&
+        !walletExceeds,
     };
-  }, [paymentRows, paymentMethods, activeTotalToPay]);
+  }, [paymentRows, paymentMethods, activeTotalToPay, walletLimit]);
 
   const buildPaymentsPayload = () => {
     const filtered = paymentRows.filter((r) => Math.round(Number(r.amount) || 0) > 0);
@@ -309,6 +352,12 @@ export function PosPage() {
     },
     onSuccess: ({ res, mode, paymentsPayload }) => {
       const sale = res?.data;
+      if (
+        sale?.member?.wallet?.balance !== undefined &&
+        sale?.member?.id === member?.id
+      ) {
+        setMemberWalletBalance(Number(sale.member.wallet.balance));
+      }
       if (mode === 'completed') {
         const receiptPayments = mapPaymentsForReceipt(paymentsPayload);
         const totalPaid = paymentsPayload.reduce((sum, p) => sum + p.amount, 0);
@@ -363,6 +412,12 @@ export function PosPage() {
     onSuccess: (result) => {
       if (!result || !payingHoldSale) return;
       const sale = result.res?.data;
+      if (
+        sale?.member?.wallet?.balance !== undefined &&
+        sale?.member?.id === member?.id
+      ) {
+        setMemberWalletBalance(Number(sale.member.wallet.balance));
+      }
       const receiptPayments = mapPaymentsForReceipt(result.paymentsPayload);
       const totalPaid = result.paymentsPayload.reduce((sum, p) => sum + p.amount, 0);
       const finalGrandTotal = Number(sale?.grand_total ?? payingHoldSale.grand_total);
@@ -432,13 +487,29 @@ export function PosPage() {
       : null;
 
     loadHoldSale(h.id, restoredItems, restoredMember);
+    setMemberWalletBalance(Number(h.member?.wallet?.balance ?? 0));
     setHoldModalOpen(false);
+
+    // Saldo belum ada di data hold -> ambil dari lookup member
+    if (h.member && h.member.wallet === undefined) {
+      api
+        .get('/members/lookup', { params: { code: h.member.member_no } })
+        .then((res) => {
+          const bal = res.data?.data?.wallet?.balance;
+          if (bal !== undefined) setMemberWalletBalance(Number(bal));
+        })
+        .catch(() => {});
+    }
   };
 
   const openPaymentModal = (holdSale: HoldSale | null = null) => {
     setErrorMsg(null);
     setPayingHoldSale(holdSale);
-    const defaultMethod = paymentMethods[0]?.id ?? 0;
+    const methodsForPay = filterPaymentMethods(
+      paymentMethods,
+      holdSale ? holdSale.member?.id ?? null : member?.id ?? null
+    );
+    const defaultMethod = methodsForPay[0]?.id ?? 0;
     const total = holdSale ? Number(holdSale.grand_total) : grandTotal;
     setPaymentRows([
       {
@@ -454,7 +525,7 @@ export function PosPage() {
   const handleAddPaymentRow = () => {
     const usedIds = new Set(paymentRows.map((r) => r.payment_method_id));
     const nextMethod =
-      paymentMethods.find((m) => !usedIds.has(m.id)) ?? paymentMethods[0];
+      availablePaymentMethods.find((m) => !usedIds.has(m.id)) ?? availablePaymentMethods[0];
     if (!nextMethod) return;
 
     setPaymentRows((prev) => [
@@ -685,21 +756,39 @@ export function PosPage() {
         {/* Input Member */}
         <div className="py-3 border-b border-slate-100">
           {member ? (
-            <div className="flex items-center justify-between bg-[#F5F6FA] px-3 py-2 rounded-xl text-xs">
-              <div className="flex items-center gap-2 text-[#1c1c1e] font-medium">
-                <UserCheck className="w-4 h-4 text-emerald-600" />
-                <span>
-                  {member.name}
-                  {discountPercent > 0 && ` (Diskon ${discountPercent}%)`}
-                </span>
+            <div className="bg-[#F5F6FA] px-3 py-2.5 rounded-xl text-xs space-y-1.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-[#1c1c1e] font-medium">
+                  <UserCheck className="w-4 h-4 text-emerald-600" />
+                  <span>
+                    {member.name}
+                    {discountPercent > 0 && ` (Diskon ${discountPercent}%)`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMember(null);
+                    setMemberWalletBalance(0);
+                  }}
+                  className="text-slate-400 hover:text-rose-500 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setMember(null)}
-                className="text-slate-400 hover:text-rose-500 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex items-center justify-between pt-1 border-t border-slate-200/70">
+                <span className="text-[11px] text-slate-500 flex items-center gap-1">
+                  <Wallet className="w-3 h-3 text-emerald-600" />
+                  Saldo: <b className="text-emerald-700">{formatRp(memberWalletBalance)}</b>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPosWalletModalOpen(true)}
+                  className="text-[11px] font-semibold text-[#7c6fd6] hover:underline cursor-pointer"
+                >
+                  + Top-Up
+                </button>
+              </div>
             </div>
           ) : (
             <form onSubmit={handleLookupMember} className="flex gap-2">
@@ -904,7 +993,7 @@ export function PosPage() {
                           }
                           className="w-full h-10 px-3 rounded-xl bg-white text-xs font-semibold text-[#1c1c1e] focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
                         >
-                          {paymentMethods.map((m) => (
+                          {availablePaymentMethods.map((m) => (
                             <option key={m.id} value={m.id}>
                               {m.name}
                             </option>
@@ -912,7 +1001,7 @@ export function PosPage() {
                         </select>
                       ) : (
                         <div className="grid grid-cols-2 gap-2">
-                          {paymentMethods.map((m) => (
+                          {availablePaymentMethods.map((m) => (
                             <button
                               key={m.id}
                               type="button"
@@ -980,7 +1069,7 @@ export function PosPage() {
               </div>
 
               {/* Tombol Tambah Metode Bayar (Split Payment) */}
-              {paymentMethods.length > 1 && (
+              {availablePaymentMethods.length > 1 && (
                 <button
                   type="button"
                   onClick={handleAddPaymentRow}
@@ -994,7 +1083,15 @@ export function PosPage() {
               )}
 
               {/* Indikator Status: Non-Tunai Berlebih / Kurang Bayar / Kembalian */}
-              {paymentSummary.nonCashExceeds ? (
+              {paymentSummary.walletExceeds ? (
+                <div className="flex items-center gap-2 bg-rose-50 text-rose-600 px-4 py-3 rounded-xl text-xs font-medium">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>
+                    Pembayaran Saldo Member ({formatRp(paymentSummary.walletTotal)}) melebihi saldo
+                    tersedia ({formatRp(walletLimit ?? 0)}).
+                  </span>
+                </div>
+              ) : paymentSummary.nonCashExceeds ? (
                 <div className="flex items-center gap-2 bg-rose-50 text-rose-600 px-4 py-3 rounded-xl text-xs font-medium">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>
@@ -1129,6 +1226,21 @@ export function PosPage() {
           receipt={receipt}
           outlet={catalogData?.outlet}
           onClose={() => setReceipt(null)}
+        />
+      )}
+
+      {/* MODAL TOP-UP CEPAT SALDO MEMBER */}
+      {posWalletModalOpen && member && (
+        <MemberWalletModal
+          member={{
+            id: member.id,
+            name: member.name,
+            member_no: member.member_no,
+            balance: memberWalletBalance,
+          }}
+          outletId={outletId}
+          onSuccessTopup={(newBal) => setMemberWalletBalance(newBal)}
+          onClose={() => setPosWalletModalOpen(false)}
         />
       )}
     </div>
