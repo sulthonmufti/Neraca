@@ -7,6 +7,8 @@ use App\Modules\Cash\Services\RecordCashMovementService;
 use App\Modules\Catalog\Models\ProductVariant;
 use App\Modules\Core\Models\PaymentMethod;
 use App\Modules\Inventory\Services\RecordStockMovementService;
+use App\Modules\Member\Models\MemberWallet;
+use App\Modules\Member\Models\WalletTransaction;
 use App\Modules\Sales\Models\Sale;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -132,6 +134,50 @@ class VoidSaleService
 
                     if ($nonCashTotal > 0) {
                         $shift->decrement('total_non_cash_sales', $nonCashTotal);
+                    }
+                }
+            }
+
+            // Kembalikan Saldo Member (Wallet Ledger tipe 'reversal') jika dibayar memakai Saldo Member
+            if ($sale->member_id) {
+                $allMethodIds = $sale->payments->pluck('payment_method_id')->unique();
+                $allMethods = PaymentMethod::whereIn('id', $allMethodIds)->get()->keyBy('id');
+
+                $walletRefundTotal = 0;
+                $walletMethodId = null;
+
+                foreach ($sale->payments as $payment) {
+                    $m = $allMethods->get($payment->payment_method_id);
+                    if ($m && $m->type === 'member_balance') {
+                        $walletRefundTotal += (int) $payment->amount;
+                        $walletMethodId = $m->id;
+                    }
+                }
+
+                if ($walletRefundTotal > 0) {
+                    /** @var MemberWallet|null $wallet */
+                    $wallet = MemberWallet::where('member_id', $sale->member_id)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if ($wallet) {
+                        $newBalance = (int) $wallet->balance + $walletRefundTotal;
+                        $wallet->update(['balance' => $newBalance]);
+
+                        WalletTransaction::create([
+                            'tenant_id' => $sale->tenant_id,
+                            'outlet_id' => $sale->outlet_id,
+                            'member_id' => $sale->member_id,
+                            'type' => 'reversal',
+                            'amount' => $walletRefundTotal,
+                            'balance_after' => $newBalance,
+                            'sale_id' => $sale->id,
+                            'payment_method_id' => $walletMethodId,
+                            'reference' => $sale->receipt_no,
+                            'note' => "Pembatalan (Void) transaksi #{$sale->receipt_no}",
+                            'created_by' => $userId,
+                            'created_at' => now(),
+                        ]);
                     }
                 }
             }

@@ -182,6 +182,21 @@ Neraca/
 The backend API will be available at `http://localhost:8000`.
 
 ### Frontend Setup (Vite)
+...
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+### Running Tests (Backend)
+Run the Laravel feature test suite inside the Docker container:
+
+```bash
+sudo docker compose exec app php artisan test
+```
+
+The feature test suite covers POS sale flows (`PosSaleFlowTest`), void/return manager PIN security (`VoidAndReturnSecurityTest`), shift cash reconciliation (`ShiftReconciliationTest`), and RBAC permissions & bulk catalog import (`PermissionAndCatalogImportTest`).
 
 1. **Navigate to the frontend directory & install dependencies:**
    ```bash
@@ -202,8 +217,8 @@ The backend API will be available at `http://localhost:8000`.
 
 | Module | Status | Highlights |
 |---|---|---|
-| **Core** | ✅ Active | Multi-tenancy, multi-outlet, user credentials & manager/cash drawer PINs, Spatie RBAC & route permission middleware, Sanctum auth, payment methods, taxes, outlet modules, audit logs, and tenant settings. |
-| **Catalog** | ✅ Active | Products, multi-variant SKUs, barcodes, base & secondary unit conversions, price lists, promotions, full CRUD API & active POS catalog endpoint. |
+| **Core** | ✅ Active | Multi-tenancy, multi-outlet, user credentials & manager/cash drawer PINs, Spatie RBAC & route permission middleware, Sanctum auth, payment methods, taxes, outlet modules, audit logs, real-time activity notifications, and tenant settings. |
+| **Catalog** | ✅ Active | Products, multi-variant SKUs, barcodes, base & secondary unit conversions, price lists, promotions, bulk Excel/spreadsheet import, full CRUD API & active POS catalog endpoint. |
 | **Sales** | ✅ Active | High-concurrency atomic receipt numbering, cart checkout, multi-tender split payments, Hold Bill (hold, edit, cancel, pay), void sale, and sale returns with restocking (guarded by manager PIN). |
 | **Cash** | ✅ Active | Cash register assignment, shift open/close with expected vs counted cash variance calculation, shift cash-in / cash-out movement ledger. |
 | **Inventory** | ✅ Active | Supplier registry, Goods Receipts (GRN) with Moving Average Cost (HPP) recalculation, stock levels with reorder point warnings, stock movements ledger, and stock opnames (variance tracking). |
@@ -231,9 +246,9 @@ The frontend application provides an intuitive interface tailored for touchscree
    - Fast catalog search and category filtering with instant cart addition.
    - Real-time cart calculations (subtotal, member discounts, taxes, rounding, grand total).
    - Member search / card lookup for automatic tier discounts.
-   - Split and multi-payment support (Cash, EDC, QRIS, Member balance).
+   - **Split & Multi-Payment:** Unified single and split payment validation (Cash, EDC, QRIS, Member balance) with payment method breakdown on receipts.
    - **Hold Bills:** Park pending orders with custom notes, retrieve and resume, edit, or cancel hold bills.
-   - **Receipt Modal:** Thermal printer receipt layout (optimized for 58mm/80mm paper) with automatic paper cut formatting and browser print trigger.
+   - **Receipt Modal:** Thermal printer receipt layout (optimized for 58mm/80mm paper) with automatic paper cut formatting, payment breakdown, and browser print trigger.
 
 4. **Shift & Cash Drawer (`/shift`)**
    - Open shifts with initial drawer float (modal kas).
@@ -243,6 +258,7 @@ The frontend application provides an intuitive interface tailored for touchscree
 5. **Product Master (`/catalog`)**
    - Manage categories, measurement units, and product records.
    - Configure products with multiple variant SKUs, barcodes, base units, selling prices, and cost prices.
+   - **Bulk Import:** Import products and initial stock in bulk from Excel/spreadsheet files (`ImportProductModal`).
    - Safe deletion protection preventing removal of units or categories referenced by existing products.
 
 6. **Warehouse Stock (`/inventory`)**
@@ -254,6 +270,7 @@ The frontend application provides an intuitive interface tailored for touchscree
 7. **Member Management (`/member`)**
    - **Member Directory:** View, search, and filter members by type, department, and status.
    - **Member Registration & Editing:** Add new members with card codes, assign tiers and departments, update member information.
+   - **Digital Member Card:** Generate QR-coded member cards with canvas-based PNG export (`MemberCardModal`).
    - **Member Types & Departments:** Configure member tiers (discount rates, credit limits) and corporate departments.
    - **Status Toggle:** Quickly activate or deactivate member accounts.
 
@@ -330,6 +347,7 @@ All endpoints are prefixed with `/api/v1`. Protected endpoints require `Authoriz
 | `POST` | `/catalog/products` | Create a product with nested variants and barcodes |
 | `PUT` | `/catalog/products/{id}` | Update product and synchronize nested variants |
 | `DELETE` | `/catalog/products/{id}` | Soft-delete a product and its variants |
+| `POST` | `/catalog/products/import` | Bulk import products and initial stock from spreadsheet |
 
 ### Members
 | Method | Endpoint | Description |
@@ -364,6 +382,7 @@ All endpoints are prefixed with `/api/v1`. Protected endpoints require `Authoriz
 ### Core & Settings
 | Method | Endpoint | Description |
 |---|---|---|
+| `GET` | `/core/notifications` | Fetch recent activity notifications (low stock, receipts, opnames, cash movements, catalog imports) |
 | `GET` | `/core/outlets` | List outlets |
 | `PUT` | `/core/outlets/{id}` | Update outlet details |
 | `GET` | `/core/outlets/{outletId}/modules` | List enabled/disabled modules for an outlet |

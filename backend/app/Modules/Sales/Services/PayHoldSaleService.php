@@ -48,7 +48,8 @@ class PayHoldSaleService
             // Validasi & Hitung Pembayaran (Tunggal maupun Split Payment)
             $paymentSummary = $this->createSaleService->validateAndSummarizePayments(
                 $data['payments'] ?? [],
-                (int) $sale->grand_total
+                (int) $sale->grand_total,
+                $sale->member_id ? (int) $sale->member_id : null
             );
             $paidTotal = $paymentSummary['paid_total'];
             $changeTotal = $paymentSummary['change_total'];
@@ -77,7 +78,7 @@ class PayHoldSaleService
             //Simpan Payments & Mutasi Kas Laci
             $this->createSaleService->processPayments($data['payments'], $sale, $shift, $cashierId, $changeTotal);
 
-            return $sale->load(['items', 'payments.paymentMethod', 'cashier']);
+            return $sale->load(['items', 'payments.paymentMethod', 'cashier', 'member.memberType', 'member.wallet']);
         });
     }
 }

@@ -128,4 +128,10 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
         Route::get('/reports/sales/by-payment-method', [ReportController::class, 'byPaymentMethod']);
         Route::get('/reports/sales/by-cashier', [ReportController::class, 'byCashier']);
     });
+
+    // Saldo Prabayar Member (Top-Up & Riwayat Mutasi)
+    Route::middleware(['permission:member.manage|sale.create'])->group(function () {
+        Route::post('/members/{id}/topup', [MemberController::class, 'topup']);
+        Route::get('/members/{id}/wallet-transactions', [MemberController::class, 'walletTransactions']);
+    });
 });

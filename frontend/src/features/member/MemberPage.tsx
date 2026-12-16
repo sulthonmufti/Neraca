@@ -14,11 +14,13 @@ import {
   Trash2,
   UserPlus,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuthStore } from '../../stores/authStore';
 import { MemberCardModal, type PrintableMember } from './MemberCardModal';
+import { MemberWalletModal } from './MemberWalletModal';
 
 interface Department {
   id: number;
@@ -111,6 +113,14 @@ export function MemberPage() {
   // State Cetak Kartu & QR Member
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [printingMembers, setPrintingMembers] = useState<PrintableMember[] | null>(null);
+
+  // State Top-Up & Mutasi Saldo Member
+  const [walletMember, setWalletMember] = useState<{
+    id: number;
+    name: string;
+    member_no: string;
+    balance: number;
+  } | null>(null);
 
   const { data: outletInfo } = useQuery<{ name: string; address?: string | null } | null>({
     queryKey: ['member-card-outlet', outletId],
@@ -592,6 +602,21 @@ export function MemberPage() {
                         </td>
                         <td className="py-3 px-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setWalletMember({
+                                  id: m.id,
+                                  name: m.name,
+                                  member_no: m.member_no,
+                                  balance: Number(m.wallet?.balance ?? 0),
+                                })
+                              }
+                              className="w-8 h-8 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 flex items-center justify-center cursor-pointer"
+                              title="Top-Up & Mutasi Saldo"
+                            >
+                              <Wallet className="w-3.5 h-3.5" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => setPrintingMembers([m])}
@@ -1221,6 +1246,14 @@ export function MemberPage() {
           outletName={outletInfo?.name ?? 'NERACA POS'}
           outletAddress={outletInfo?.address}
           onClose={() => setPrintingMembers(null)}
+        />
+      )}
+
+      {walletMember && (
+        <MemberWalletModal
+          member={walletMember}
+          outletId={outletId}
+          onClose={() => setWalletMember(null)}
         />
       )}
     </div>
