@@ -57,6 +57,15 @@ class Member extends Model
     {
         return $this->hasMany(WalletTransaction::class, 'member_id');
     }
+    public function creditTransactions(): HasMany
+    {
+        return $this->hasMany(CreditTransaction::class, 'member_id');
+    }
+
+    public function bills(): HasMany
+    {
+        return $this->hasMany(MemberBill::class, 'member_id');
+    }
 
     public function sales(): HasMany
     {
