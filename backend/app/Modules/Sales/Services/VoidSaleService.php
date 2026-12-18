@@ -7,6 +7,7 @@ use App\Modules\Cash\Services\RecordCashMovementService;
 use App\Modules\Catalog\Models\ProductVariant;
 use App\Modules\Core\Models\PaymentMethod;
 use App\Modules\Inventory\Services\RecordStockMovementService;
+use App\Modules\Member\Models\CreditTransaction;
 use App\Modules\Member\Models\MemberWallet;
 use App\Modules\Member\Models\WalletTransaction;
 use App\Modules\Sales\Models\Sale;
@@ -179,6 +180,50 @@ class VoidSaleService
                             'created_at' => now(),
                         ]);
                     }
+                }
+
+                // Kembalikan Plafon Kasbon Member (Credit Ledger tipe 'reversal') jika dibayar memakai Kasbon
+                $creditRefundTotal = 0;
+                $creditMethodId = null;
+
+                foreach ($sale->payments as $payment) {
+                    $m = $allMethods->get($payment->payment_method_id);
+                    if ($m && $m->type === 'member_credit') {
+                        $creditRefundTotal += (int) $payment->amount;
+                        $creditMethodId = $m->id;
+                    }
+                }
+
+                if ($creditRefundTotal > 0) {
+                    /** @var MemberWallet|null $wallet */
+                    $wallet = MemberWallet::where('member_id', $sale->member_id)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (!$wallet || (int) $wallet->credit_used < $creditRefundTotal) {
+                        throw new HttpException(
+                            422,
+                            'Sebagian atau seluruh kasbon transaksi ini sudah dilunasi sehingga tidak dapat dibatalkan (void) otomatis. Gunakan fitur retur atau penyesuaian manual.'
+                        );
+                    }
+
+                    $newCreditUsed = (int) $wallet->credit_used - $creditRefundTotal;
+                    $wallet->update(['credit_used' => $newCreditUsed]);
+
+                    CreditTransaction::create([
+                        'tenant_id' => $sale->tenant_id,
+                        'outlet_id' => $sale->outlet_id,
+                        'member_id' => $sale->member_id,
+                        'type' => 'reversal',
+                        'amount' => -1 * $creditRefundTotal,
+                        'balance_after' => $newCreditUsed,
+                        'sale_id' => $sale->id,
+                        'payment_method_id' => $creditMethodId,
+                        'reference' => $sale->receipt_no,
+                        'note' => "Pembatalan (Void) transaksi #{$sale->receipt_no}",
+                        'created_by' => $userId,
+                        'created_at' => now(),
+                    ]);
                 }
             }
 

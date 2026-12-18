@@ -7,6 +7,7 @@ use App\Modules\Cash\Services\RecordCashMovementService;
 use App\Modules\Catalog\Models\ProductVariant;
 use App\Modules\Core\Models\PaymentMethod;
 use App\Modules\Inventory\Services\RecordStockMovementService;
+use App\Modules\Member\Models\CreditTransaction;
 use App\Modules\Member\Models\MemberWallet;
 use App\Modules\Member\Models\WalletTransaction;
 use App\Modules\Sales\Models\ReturnCounter;
@@ -235,6 +236,44 @@ class ReturnSaleService
                     'type' => 'refund',
                     'amount' => $refundTotal,
                     'balance_after' => $newBalance,
+                    'sale_id' => $sale->id,
+                    'payment_method_id' => $refundMethod->id,
+                    'reference' => $saleReturn->return_no,
+                    'note' => "Refund retur #{$saleReturn->return_no} (Struk #{$sale->receipt_no})",
+                    'created_by' => $userId,
+                    'created_at' => now(),
+                ]);
+            }
+
+            // 6. Jika Refund mengurangi Kasbon Member (member_credit)
+            if ($refundMethod && $refundMethod->type === 'member_credit' && $refundTotal > 0) {
+                if (!$sale->member_id) {
+                    throw new HttpException(422, 'Transaksi ini tidak memiliki member sehingga refund tidak dapat memotong kasbon.');
+                }
+
+                /** @var MemberWallet|null $wallet */
+                $wallet = MemberWallet::where('member_id', $sale->member_id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (!$wallet || (int) $wallet->credit_used < $refundTotal) {
+                    $activeDebt = (int) ($wallet?->credit_used ?? 0);
+                    throw new HttpException(
+                        422,
+                        'Nominal refund melebihi sisa kasbon aktif member (Rp ' . number_format($activeDebt, 0, ',', '.') . '). Pilih metode refund lain (Tunai / Saldo Member).'
+                    );
+                }
+
+                $newCreditUsed = (int) $wallet->credit_used - $refundTotal;
+                $wallet->update(['credit_used' => $newCreditUsed]);
+
+                CreditTransaction::create([
+                    'tenant_id' => $sale->tenant_id,
+                    'outlet_id' => $sale->outlet_id,
+                    'member_id' => $sale->member_id,
+                    'type' => 'refund',
+                    'amount' => -1 * $refundTotal,
+                    'balance_after' => $newCreditUsed,
                     'sale_id' => $sale->id,
                     'payment_method_id' => $refundMethod->id,
                     'reference' => $saleReturn->return_no,
