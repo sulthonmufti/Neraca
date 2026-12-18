@@ -7,6 +7,7 @@ use App\Modules\Cash\Services\RecordCashMovementService;
 use App\Modules\Catalog\Models\ProductVariant;
 use App\Modules\Core\Models\PaymentMethod;
 use App\Modules\Inventory\Services\RecordStockMovementService;
+use App\Modules\Member\Models\CreditTransaction;
 use App\Modules\Member\Models\Member;
 use App\Modules\Member\Models\MemberWallet;
 use App\Modules\Member\Models\WalletTransaction;
@@ -190,9 +191,9 @@ class CreateSaleService
     }
 
     /**
-     * Validasi pembayaran tunggal maupun split payment agar kas tunai, non-tunai, & saldo member selalu klop
+     * Validasi pembayaran tunggal maupun split payment agar kas tunai, non-tunai, saldo, & kasbon selalu klop
      *
-     * @return array{paid_total: int, cash_total: int, non_cash_total: int, wallet_total: int, change_total: int}
+     * @return array{paid_total: int, cash_total: int, non_cash_total: int, wallet_total: int, credit_total: int, change_total: int}
      */
     public function validateAndSummarizePayments(array $payments, int $grandTotal, ?int $memberId = null): array
     {
@@ -207,6 +208,7 @@ class CreateSaleService
         $cashTotal = 0;
         $nonCashTotal = 0;
         $walletTotal = 0;
+        $creditTotal = 0;
 
         foreach ($payments as $payment) {
             $amount = (int) ($payment['amount'] ?? 0);
@@ -222,15 +224,18 @@ class CreateSaleService
                 throw new HttpException(422, 'Metode pembayaran tidak ditemukan atau sedang nonaktif.');
             }
 
-            if ($method->type === 'member_credit') {
-                throw new HttpException(422, 'Metode Kasbon Member belum diaktifkan.');
-            }
-
             if ($method->type === 'member_balance') {
                 if (!$memberId) {
                     throw new HttpException(422, 'Pilih member terlebih dahulu untuk membayar menggunakan Saldo Member.');
                 }
                 $walletTotal += $amount;
+            }
+
+            if ($method->type === 'member_credit') {
+                if (!$memberId) {
+                    throw new HttpException(422, 'Pilih member terlebih dahulu untuk membayar menggunakan Kasbon / Potong Gaji.');
+                }
+                $creditTotal += $amount;
             }
 
             $paidTotal += $amount;
@@ -260,6 +265,7 @@ class CreateSaleService
             'cash_total' => $cashTotal,
             'non_cash_total' => $nonCashTotal,
             'wallet_total' => $walletTotal,
+            'credit_total' => $creditTotal,
             'change_total' => max(0, $paidTotal - $grandTotal),
         ];
     }
@@ -313,7 +319,7 @@ class CreateSaleService
     }
 
     /**
-     * Memproses pembayaran, saldo member, dan kas laci shift
+     * Memproses pembayaran, saldo member, kasbon member, dan kas laci shift
      */
     public function processPayments(array $payments, Sale $sale, ?Shift $shift, int $userId, int $changeTotal): void
     {
@@ -324,6 +330,8 @@ class CreateSaleService
         $nonCashTotal = 0;
         $walletAmount = 0;
         $walletMethodId = null;
+        $creditAmount = 0;
+        $creditMethodId = null;
 
         foreach ($payments as $payment) {
             $sale->payments()->create([
@@ -343,46 +351,96 @@ class CreateSaleService
                 if ($method && $method->type === 'member_balance') {
                     $walletAmount += (int) $payment['amount'];
                     $walletMethodId = $method->id;
+                } elseif ($method && $method->type === 'member_credit') {
+                    $creditAmount += (int) $payment['amount'];
+                    $creditMethodId = $method->id;
                 }
             }
         }
 
-        // Potong Saldo Member (dengan SELECT ... FOR UPDATE) jika ada pembayaran member_balance
-        if ($walletAmount > 0) {
+        // Kunci wallet sekali jika ada pembayaran saldo maupun kasbon
+        if ($walletAmount > 0 || $creditAmount > 0) {
             if (!$sale->member_id) {
-                throw new HttpException(422, 'Member wajib dipilih untuk pembayaran menggunakan Saldo Member.');
+                throw new HttpException(422, 'Member wajib dipilih untuk pembayaran menggunakan Saldo Member atau Kasbon.');
             }
 
-            /** @var MemberWallet|null $wallet */
+            DB::table('member_wallets')->insertOrIgnore([
+                'member_id' => $sale->member_id,
+                'balance' => 0,
+                'credit_used' => 0,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            /** @var MemberWallet $wallet */
             $wallet = MemberWallet::where('member_id', $sale->member_id)
                 ->lockForUpdate()
-                ->first();
+                ->firstOrFail();
 
-            if (!$wallet || (int) $wallet->balance < $walletAmount) {
-                $available = (int) ($wallet?->balance ?? 0);
-                throw new HttpException(
-                    422,
-                    'Saldo member tidak mencukupi (tersedia: Rp ' . number_format($available, 0, ',', '.') . ').'
-                );
+            if ($walletAmount > 0) {
+                if ((int) $wallet->balance < $walletAmount) {
+                    $available = (int) $wallet->balance;
+                    throw new HttpException(
+                        422,
+                        'Saldo member tidak mencukupi (tersedia: Rp ' . number_format($available, 0, ',', '.') . ').'
+                    );
+                }
+
+                $newBalance = (int) $wallet->balance - $walletAmount;
+                $wallet->update(['balance' => $newBalance]);
+
+                WalletTransaction::create([
+                    'tenant_id' => $sale->tenant_id,
+                    'outlet_id' => $sale->outlet_id,
+                    'member_id' => $sale->member_id,
+                    'type' => 'payment',
+                    'amount' => -1 * $walletAmount,
+                    'balance_after' => $newBalance,
+                    'sale_id' => $sale->id,
+                    'payment_method_id' => $walletMethodId,
+                    'reference' => $sale->receipt_no,
+                    'note' => "Pembayaran transaksi #{$sale->receipt_no}",
+                    'created_by' => $userId,
+                    'created_at' => now(),
+                ]);
             }
 
-            $newBalance = (int) $wallet->balance - $walletAmount;
-            $wallet->update(['balance' => $newBalance]);
+            if ($creditAmount > 0) {
+                /** @var Member|null $member */
+                $member = Member::where('id', $sale->member_id)->first();
+                $creditLimit = (int) ($member?->credit_limit ?? 0);
+                $currentUsed = (int) $wallet->credit_used;
+                $remainingLimit = max(0, $creditLimit - $currentUsed);
 
-            WalletTransaction::create([
-                'tenant_id' => $sale->tenant_id,
-                'outlet_id' => $sale->outlet_id,
-                'member_id' => $sale->member_id,
-                'type' => 'payment',
-                'amount' => -1 * $walletAmount,
-                'balance_after' => $newBalance,
-                'sale_id' => $sale->id,
-                'payment_method_id' => $walletMethodId,
-                'reference' => $sale->receipt_no,
-                'note' => "Pembayaran transaksi #{$sale->receipt_no}",
-                'created_by' => $userId,
-                'created_at' => now(),
-            ]);
+                if ($creditLimit <= 0) {
+                    throw new HttpException(422, 'Member ini belum memiliki plafon kasbon (limit Rp 0).');
+                }
+
+                if ($currentUsed + $creditAmount > $creditLimit) {
+                    throw new HttpException(
+                        422,
+                        'Plafon kasbon tidak mencukupi (sisa limit: Rp ' . number_format($remainingLimit, 0, ',', '.') . ').'
+                    );
+                }
+
+                $newCreditUsed = $currentUsed + $creditAmount;
+                $wallet->update(['credit_used' => $newCreditUsed]);
+
+                CreditTransaction::create([
+                    'tenant_id' => $sale->tenant_id,
+                    'outlet_id' => $sale->outlet_id,
+                    'member_id' => $sale->member_id,
+                    'type' => 'charge',
+                    'amount' => $creditAmount,
+                    'balance_after' => $newCreditUsed,
+                    'sale_id' => $sale->id,
+                    'payment_method_id' => $creditMethodId,
+                    'reference' => $sale->receipt_no,
+                    'note' => "Kasbon transaksi #{$sale->receipt_no}",
+                    'created_by' => $userId,
+                    'created_at' => now(),
+                ]);
+            }
         }
 
         if ($shift) {
