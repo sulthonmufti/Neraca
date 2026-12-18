@@ -13,6 +13,7 @@ use App\Modules\Reporting\Http\Controllers\ReportController;
 use App\Modules\Catalog\Http\Controllers\PosCatalogController;
 use App\Modules\Catalog\Http\Controllers\CatalogManagementController;
 use App\Modules\Core\Http\Controllers\CoreController;
+use App\Modules\Member\Http\Controllers\MemberCreditController;
 
 // Route Publik (Tanpa Token)
 Route::prefix('v1')->group(function () {
@@ -117,6 +118,15 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
         Route::post('/members', [MemberController::class, 'store']);
         Route::put('/members/{id}', [MemberController::class, 'update']);
         Route::delete('/members/{id}', [MemberController::class, 'destroy']);
+
+        Route::get('/member/bills', [MemberCreditController::class, 'listBills']);
+        Route::post('/member/bills/generate', [MemberCreditController::class, 'generateBills']);
+        Route::get('/member/payroll-deductions', [MemberCreditController::class, 'listPayrollBatches']);
+        Route::post('/member/payroll-deductions', [MemberCreditController::class, 'createPayrollBatch']);
+        Route::get('/member/payroll-deductions/{id}', [MemberCreditController::class, 'showPayrollBatch']);
+        Route::post('/member/payroll-deductions/{id}/export', [MemberCreditController::class, 'markPayrollExported']);
+        Route::post('/member/payroll-deductions/{id}/pay', [MemberCreditController::class, 'payPayrollBatch']);
+        Route::delete('/member/payroll-deductions/{id}', [MemberCreditController::class, 'destroyPayrollBatch']);
     });
 
     // Laporan (Khusus report.view)
@@ -133,5 +143,7 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
     Route::middleware(['permission:member.manage|sale.create'])->group(function () {
         Route::post('/members/{id}/topup', [MemberController::class, 'topup']);
         Route::get('/members/{id}/wallet-transactions', [MemberController::class, 'walletTransactions']);
+        Route::post('/members/{id}/credit-payments', [MemberCreditController::class, 'payCredit']);
+        Route::get('/members/{id}/credit-transactions', [MemberCreditController::class, 'creditTransactions']);
     });
 });
