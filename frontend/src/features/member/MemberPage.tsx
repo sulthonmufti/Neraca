@@ -4,12 +4,14 @@ import {
   AlertCircle,
   Award,
   Building2,
+  CreditCard,
   Loader2,
   Pencil,
   Plus,
   Power,
   Printer,
   QrCode,
+  Receipt,
   Search,
   Trash2,
   UserPlus,
@@ -21,6 +23,8 @@ import { api } from '../../lib/api';
 import { useAuthStore } from '../../stores/authStore';
 import { MemberCardModal, type PrintableMember } from './MemberCardModal';
 import { MemberWalletModal } from './MemberWalletModal';
+import { MemberCreditModal } from './MemberCreditModal';
+import { MemberBillingTab } from './MemberBillingTab';
 
 interface Department {
   id: number;
@@ -78,7 +82,16 @@ const extractError = (err: any, fallback: string) => {
 export function MemberPage() {
   const queryClient = useQueryClient();
   const outletId = useAuthStore((s) => s.outletId);
-  const [activeTab, setActiveTab] = useState<'members' | 'types' | 'departments'>('members');
+  const [activeTab, setActiveTab] = useState<'members' | 'types' | 'departments' | 'billing'>('members');
+  const [creditMember, setCreditMember] = useState<{
+    id: number;
+    name: string;
+    member_no: string;
+    credit_limit: number;
+    credit_used: number;
+    bill_id?: number | null;
+    amount?: number | null;
+  } | null>(null);
   const [search, setSearch] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -397,7 +410,7 @@ export function MemberPage() {
     setPrintingMembers(chosen);
   };
 
-  const switchTab = (tab: 'members' | 'types' | 'departments') => {
+  const switchTab = (tab: 'members' | 'types' | 'departments' | 'billing') => {
     setActiveTab(tab);
     setErrorMsg(null);
     resetTypeForm();
@@ -459,6 +472,16 @@ export function MemberPage() {
           >
             <Building2 className="w-3.5 h-3.5" />
             Departemen ({departments.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => switchTab('billing')}
+            className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+              activeTab === 'billing' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
+            }`}
+          >
+            <Receipt className="w-3.5 h-3.5" />
+            Tagihan & Gaji
           </button>
         </div>
       </div>
@@ -616,6 +639,22 @@ export function MemberPage() {
                               title="Top-Up & Mutasi Saldo"
                             >
                               <Wallet className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCreditMember({
+                                  id: m.id,
+                                  name: m.name,
+                                  member_no: m.member_no,
+                                  credit_limit: Number(m.credit_limit ?? 0),
+                                  credit_used: Number(m.wallet?.credit_used ?? 0),
+                                })
+                              }
+                              className="w-8 h-8 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 flex items-center justify-center cursor-pointer"
+                              title="Kasbon & Pelunasan"
+                            >
+                              <CreditCard className="w-3.5 h-3.5" />
                             </button>
                             <button
                               type="button"
@@ -1254,6 +1293,25 @@ export function MemberPage() {
           member={walletMember}
           outletId={outletId}
           onClose={() => setWalletMember(null)}
+        />
+      )}
+
+      {/* TAB 4: TAGIHAN PERIODIK & BATCH POTONG GAJI */}
+      {activeTab === 'billing' && (
+        <MemberBillingTab
+          outletId={outletId}
+          departments={departments}
+          onOpenCreditModal={(payload) => setCreditMember(payload)}
+        />
+      )}
+
+      {creditMember && (
+        <MemberCreditModal
+          member={creditMember}
+          outletId={outletId}
+          initialBillId={creditMember.bill_id ?? null}
+          initialAmount={creditMember.amount ?? null}
+          onClose={() => setCreditMember(null)}
         />
       )}
     </div>
