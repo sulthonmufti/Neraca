@@ -73,11 +73,10 @@ const formatRp = (n: number) =>
     maximumFractionDigits: 0,
   }).format(n);
 
-// Sembunyikan Kasbon (Tahap 2) & Saldo Member bila belum ada member
+// Saldo Member & Kasbon hanya tersedia bila sudah ada member
 const filterPaymentMethods = (list: PaymentMethod[], memberId: number | null) =>
   list.filter((m) => {
-    if (m.type === 'member_credit') return false;
-    if (m.type === 'member_balance') return !!memberId;
+    if (m.type === 'member_balance' || m.type === 'member_credit') return !!memberId;
     return true;
   });
 
@@ -102,6 +101,14 @@ export function PosPage() {
   const [selectedCategory, setSelectedCategory] = useState<number | 'all'>('all');
   const [memberCode, setMemberCode] = useState('');
   const [memberWalletBalance, setMemberWalletBalance] = useState<number>(0);
+  const [memberCreditLimit, setMemberCreditLimit] = useState<number>(0);
+  const [memberCreditUsed, setMemberCreditUsed] = useState<number>(0);
+  // Posisi saldo & kasbon member milik Hold Bill yang sedang dibayar (bisa beda dari member keranjang)
+  const [holdPayFinance, setHoldPayFinance] = useState<{
+    balance: number;
+    creditLimit: number;
+    creditUsed: number;
+  } | null>(null);
   const [posWalletModalOpen, setPosWalletModalOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -116,7 +123,11 @@ export function PosPage() {
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
   useEffect(() => {
-    if (!member) setMemberWalletBalance(0);
+    if (!member) {
+      setMemberWalletBalance(0);
+      setMemberCreditLimit(0);
+      setMemberCreditUsed(0);
+    }
   }, [member]);
 
   // 1. Cek Shift Aktif
@@ -208,6 +219,8 @@ export function PosPage() {
           discount_percent: Number(m.member_type?.discount_percent ?? 0),
         });
         setMemberWalletBalance(Number(m.wallet?.balance ?? 0));
+        setMemberCreditLimit(Number(m.credit_limit ?? 0));
+        setMemberCreditUsed(Number(m.wallet?.credit_used ?? 0));
         setMemberCode('');
       }
     } catch {
@@ -232,19 +245,28 @@ export function PosPage() {
     [paymentMethods, activeMemberIdForPay]
   );
 
-  // Batas saldo: keranjang aktif memakai saldo lokal; hold bill memakai saldo dari data hold (jika ada)
-  const holdWalletBalance = payingHoldSale?.member?.wallet?.balance;
-  const walletLimit: number | null = payingHoldSale
-    ? holdWalletBalance !== undefined
-      ? Number(holdWalletBalance)
-      : null
-    : memberWalletBalance;
+  const memberCreditAvailable = Math.max(0, memberCreditLimit - memberCreditUsed);
+
+  // Batas saldo & plafon untuk pembayaran: member keranjang, atau member milik Hold Bill yang dibayar
+  // (null = belum diketahui -> validasi klien dilewati, server tetap memvalidasi)
+  const payFinance = payingHoldSale
+    ? holdPayFinance
+    : {
+        balance: memberWalletBalance,
+        creditLimit: memberCreditLimit,
+        creditUsed: memberCreditUsed,
+      };
+  const walletLimit: number | null = payFinance ? payFinance.balance : null;
+  const creditAvailable: number | null = payFinance
+    ? Math.max(0, payFinance.creditLimit - payFinance.creditUsed)
+    : null;
 
   const paymentSummary = useMemo(() => {
     let totalPaid = 0;
     let cashTotal = 0;
     let nonCashTotal = 0;
-    let walletTotal = 0;
+    let walletUsedInRows = 0;
+    let creditUsedInRows = 0;
 
     for (const row of paymentRows) {
       const amt = Math.max(0, Math.round(Number(row.amount) || 0));
@@ -255,15 +277,15 @@ export function PosPage() {
       } else {
         nonCashTotal += amt;
       }
-      if (method?.type === 'member_balance') {
-        walletTotal += amt;
-      }
+      if (method?.type === 'member_balance') walletUsedInRows += amt;
+      if (method?.type === 'member_credit') creditUsedInRows += amt;
     }
 
     const remaining = Math.max(0, activeTotalToPay - totalPaid);
     const change = Math.max(0, totalPaid - activeTotalToPay);
     const nonCashExceeds = nonCashTotal > activeTotalToPay;
-    const walletExceeds = walletLimit !== null && walletTotal > walletLimit;
+    const walletExceeds = walletLimit !== null && walletUsedInRows > walletLimit;
+    const creditExceeds = creditAvailable !== null && creditUsedInRows > creditAvailable;
     const validRows = paymentRows.filter((r) => (Number(r.amount) || 0) > 0 || activeTotalToPay === 0);
 
     return {
@@ -273,15 +295,18 @@ export function PosPage() {
       remaining,
       change,
       nonCashExceeds,
-      walletTotal,
+      walletUsedInRows,
+      creditUsedInRows,
       walletExceeds,
+      creditExceeds,
       canSubmit:
         validRows.length > 0 &&
         totalPaid >= activeTotalToPay &&
         !nonCashExceeds &&
-        !walletExceeds,
+        !walletExceeds &&
+        !creditExceeds,
     };
-  }, [paymentRows, paymentMethods, activeTotalToPay, walletLimit]);
+  }, [paymentRows, paymentMethods, activeTotalToPay, walletLimit, creditAvailable]);
 
   const buildPaymentsPayload = () => {
     const filtered = paymentRows.filter((r) => Math.round(Number(r.amount) || 0) > 0);
@@ -358,6 +383,12 @@ export function PosPage() {
       ) {
         setMemberWalletBalance(Number(sale.member.wallet.balance));
       }
+      if (
+        sale?.member?.wallet?.credit_used !== undefined &&
+        sale?.member?.id === member?.id
+      ) {
+        setMemberCreditUsed(Number(sale.member.wallet.credit_used));
+      }
       if (mode === 'completed') {
         const receiptPayments = mapPaymentsForReceipt(paymentsPayload);
         const totalPaid = paymentsPayload.reduce((sum, p) => sum + p.amount, 0);
@@ -417,6 +448,12 @@ export function PosPage() {
         sale?.member?.id === member?.id
       ) {
         setMemberWalletBalance(Number(sale.member.wallet.balance));
+      }
+      if (
+        sale?.member?.wallet?.credit_used !== undefined &&
+        sale?.member?.id === member?.id
+      ) {
+        setMemberCreditUsed(Number(sale.member.wallet.credit_used));
       }
       const receiptPayments = mapPaymentsForReceipt(result.paymentsPayload);
       const totalPaid = result.paymentsPayload.reduce((sum, p) => sum + p.amount, 0);
@@ -488,15 +525,21 @@ export function PosPage() {
 
     loadHoldSale(h.id, restoredItems, restoredMember);
     setMemberWalletBalance(Number(h.member?.wallet?.balance ?? 0));
+    setMemberCreditLimit(0);
+    setMemberCreditUsed(0);
     setHoldModalOpen(false);
 
-    // Saldo belum ada di data hold -> ambil dari lookup member
-    if (h.member && h.member.wallet === undefined) {
+    // Ambil saldo & plafon kasbon terbaru dari lookup member
+    if (h.member?.member_no) {
       api
         .get('/members/lookup', { params: { code: h.member.member_no } })
         .then((res) => {
-          const bal = res.data?.data?.wallet?.balance;
-          if (bal !== undefined) setMemberWalletBalance(Number(bal));
+          const m = res.data?.data;
+          if (m) {
+            setMemberWalletBalance(Number(m.wallet?.balance ?? 0));
+            setMemberCreditLimit(Number(m.credit_limit ?? 0));
+            setMemberCreditUsed(Number(m.wallet?.credit_used ?? 0));
+          }
         })
         .catch(() => {});
     }
@@ -505,6 +548,25 @@ export function PosPage() {
   const openPaymentModal = (holdSale: HoldSale | null = null) => {
     setErrorMsg(null);
     setPayingHoldSale(holdSale);
+    setHoldPayFinance(null);
+
+    // Bayar Hold Bill milik member: ambil saldo & plafon kasbon terbaru
+    if (holdSale?.member?.member_no) {
+      api
+        .get('/members/lookup', { params: { code: holdSale.member.member_no } })
+        .then((res) => {
+          const m = res.data?.data;
+          if (m) {
+            setHoldPayFinance({
+              balance: Number(m.wallet?.balance ?? 0),
+              creditLimit: Number(m.credit_limit ?? 0),
+              creditUsed: Number(m.wallet?.credit_used ?? 0),
+            });
+          }
+        })
+        .catch(() => {});
+    }
+
     const methodsForPay = filterPaymentMethods(
       paymentMethods,
       holdSale ? holdSale.member?.id ?? null : member?.id ?? null
@@ -770,6 +832,8 @@ export function PosPage() {
                   onClick={() => {
                     setMember(null);
                     setMemberWalletBalance(0);
+                    setMemberCreditLimit(0);
+                    setMemberCreditUsed(0);
                   }}
                   className="text-slate-400 hover:text-rose-500 cursor-pointer"
                 >
@@ -788,6 +852,17 @@ export function PosPage() {
                 >
                   + Top-Up
                 </button>
+              </div>
+              <div className="flex items-center justify-between pt-1 border-t border-slate-200/70">
+                <span className="text-[11px] text-slate-500">
+                  Sisa Kasbon:{' '}
+                  <b className={memberCreditAvailable > 0 ? 'text-amber-700' : 'text-slate-500'}>
+                    {formatRp(memberCreditAvailable)}
+                  </b>
+                </span>
+                <span className="text-[10px] text-slate-400">
+                  Limit {formatRp(memberCreditLimit)}
+                </span>
               </div>
             </div>
           ) : (
@@ -1083,15 +1158,23 @@ export function PosPage() {
               )}
 
               {/* Indikator Status: Non-Tunai Berlebih / Kurang Bayar / Kembalian */}
-              {paymentSummary.walletExceeds ? (
+              {paymentSummary.walletExceeds && (
                 <div className="flex items-center gap-2 bg-rose-50 text-rose-600 px-4 py-3 rounded-xl text-xs font-medium">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>
-                    Pembayaran Saldo Member ({formatRp(paymentSummary.walletTotal)}) melebihi saldo
-                    tersedia ({formatRp(walletLimit ?? 0)}).
+                    Saldo member tidak mencukupi (tersedia: {formatRp(walletLimit ?? 0)}).
                   </span>
                 </div>
-              ) : paymentSummary.nonCashExceeds ? (
+              )}
+              {paymentSummary.creditExceeds && (
+                <div className="flex items-center gap-2 bg-rose-50 text-rose-600 px-4 py-3 rounded-xl text-xs font-medium">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>
+                    Sisa plafon kasbon tidak mencukupi (tersedia: {formatRp(creditAvailable ?? 0)}).
+                  </span>
+                </div>
+              )}
+              {paymentSummary.nonCashExceeds ? (
                 <div className="flex items-center gap-2 bg-rose-50 text-rose-600 px-4 py-3 rounded-xl text-xs font-medium">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>
