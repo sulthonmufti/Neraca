@@ -196,7 +196,7 @@ Run the Laravel feature test suite inside the Docker container:
 sudo docker compose exec app php artisan test
 ```
 
-The feature test suite covers POS sale flows (`PosSaleFlowTest`), void/return manager PIN security (`VoidAndReturnSecurityTest`), shift cash reconciliation (`ShiftReconciliationTest`), and RBAC permissions & bulk catalog import (`PermissionAndCatalogImportTest`).
+The feature test suite covers POS sale flows (`PosSaleFlowTest`), void/return manager PIN security (`VoidAndReturnSecurityTest`), shift cash reconciliation (`ShiftReconciliationTest`), RBAC permissions & bulk catalog import (`PermissionAndCatalogImportTest`), member wallet (`MemberWalletTest`), and member credit/billing/payroll (`MemberCreditTest`).
 
 1. **Navigate to the frontend directory & install dependencies:**
    ```bash
@@ -222,7 +222,7 @@ The feature test suite covers POS sale flows (`PosSaleFlowTest`), void/return ma
 | **Sales** | ✅ Active | High-concurrency atomic receipt numbering, cart checkout, multi-tender split payments, Hold Bill (hold, edit, cancel, pay), void sale, and sale returns with restocking (guarded by manager PIN). |
 | **Cash** | ✅ Active | Cash register assignment, shift open/close with expected vs counted cash variance calculation, shift cash-in / cash-out movement ledger. |
 | **Inventory** | ✅ Active | Supplier registry, Goods Receipts (GRN) with Moving Average Cost (HPP) recalculation, stock levels with reorder point warnings, stock movements ledger, and stock opnames (variance tracking). |
-| **Member** | ✅ Active | Departments, Member Types with custom discount rates and credit limits, Member profiles with card codes, member balance wallet cache, auto discount calculation on checkout. |
+| **Member** | ✅ Active | Departments, Member Types with custom discount rates and credit limits, Member profiles with card codes, member wallet ledger (top-up, POS payment & void/return refund), member credit (kasbon), monthly billing, payroll deductions, and auto discount calculation on checkout. |
 | **Reporting** | ✅ Active | Sales summary (turnover, discounts, taxes, returns, COGS, gross profit), product-level sales breakdown, payment method distribution, and cashier performance reports. |
 | **Cafe** | 🔲 Planned | Table layouts, kitchen order routing, add-on modifier groups. |
 | **Canteen** | 🔲 Planned | Stall multi-vendor settlement, prepaid canteen balances. |
@@ -246,7 +246,7 @@ The frontend application provides an intuitive interface tailored for touchscree
    - Fast catalog search and category filtering with instant cart addition.
    - Real-time cart calculations (subtotal, member discounts, taxes, rounding, grand total).
    - Member search / card lookup for automatic tier discounts.
-   - **Split & Multi-Payment:** Unified single and split payment validation (Cash, EDC, QRIS, Member balance) with payment method breakdown on receipts.
+   - **Split & Multi-Payment:** Unified single and split payment validation (Cash, EDC, QRIS, Member Wallet, Member Credit) with payment method breakdown on receipts.
    - **Hold Bills:** Park pending orders with custom notes, retrieve and resume, edit, or cancel hold bills.
    - **Receipt Modal:** Thermal printer receipt layout (optimized for 58mm/80mm paper) with automatic paper cut formatting, payment breakdown, and browser print trigger.
 
@@ -271,6 +271,8 @@ The frontend application provides an intuitive interface tailored for touchscree
    - **Member Directory:** View, search, and filter members by type, department, and status.
    - **Member Registration & Editing:** Add new members with card codes, assign tiers and departments, update member information.
    - **Digital Member Card:** Generate QR-coded member cards with canvas-based PNG export (`MemberCardModal`).
+   - **Member Wallet & Credit:** Top-up member wallet balances, inspect wallet/credit transaction ledgers, and record credit payments (`MemberWalletModal`, `MemberCreditModal`).
+   - **Billing & Payroll Deductions:** Generate monthly member bills and manage payroll deduction batches (`MemberBillingTab`).
    - **Member Types & Departments:** Configure member tiers (discount rates, credit limits) and corporate departments.
    - **Status Toggle:** Quickly activate or deactivate member accounts.
 
@@ -366,6 +368,17 @@ All endpoints are prefixed with `/api/v1`. Protected endpoints require `Authoriz
 | `PUT` | `/members/{id}` | Update member information |
 | `DELETE` | `/members/{id}` | Delete a member |
 | `PATCH` | `/members/{id}/toggle-status` | Toggle member active/inactive status |
+| `GET` | `/members/{id}/wallet-transactions` | List member wallet transaction ledger |
+| `GET` | `/members/{id}/credit-transactions` | List member credit (kasbon) transaction ledger |
+| `POST` | `/members/{id}/credit-payments` | Record a member credit payment |
+| `GET` | `/member/bills` | List generated member bills |
+| `POST` | `/member/bills/generate` | Generate monthly member bills |
+| `GET` | `/member/payroll-deductions` | List payroll deduction batches |
+| `POST` | `/member/payroll-deductions` | Create a payroll deduction batch |
+| `GET` | `/member/payroll-deductions/{id}` | View payroll deduction batch details |
+| `POST` | `/member/payroll-deductions/{id}/export` | Mark payroll deduction batch as exported |
+| `POST` | `/member/payroll-deductions/{id}/pay` | Mark payroll deduction batch as paid |
+| `DELETE` | `/member/payroll-deductions/{id}` | Delete a payroll deduction batch |
 
 ### Reporting
 | Method | Endpoint | Description |
