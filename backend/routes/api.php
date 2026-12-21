@@ -31,6 +31,7 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
     Route::get('/sales', [SaleController::class, 'index']);
     Route::get('/sales/export', [SaleController::class, 'exportCsv']);
     Route::post('/sales', [SaleController::class, 'store']);
+    Route::post('/sales/sync', [SaleController::class, 'syncOffline']);
     Route::post('/sales/{id}/void', [SaleController::class, 'voidSale']);
     Route::post('/sales/{id}/returns', [SaleController::class, 'returnSale']);
     Route::get('/sales/hold', [SaleController::class, 'listHold']);
@@ -50,6 +51,7 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
     Route::get('/pos/catalog', [PosCatalogController::class, 'catalog']);
     Route::get('/payment-methods', [PosCatalogController::class, 'paymentMethods']);
     Route::get('/members/lookup', [MemberController::class, 'lookupByCode']);
+    Route::get('/members/pos-cache', [MemberController::class, 'posCache']);
 
     // Core & Pengaturan (Khusus settings.manage)
     Route::middleware(['permission:settings.manage'])->group(function () {

@@ -233,6 +233,40 @@ class MemberController extends Controller
         ]);
     }
 
+    /**
+     * Snapshot ringan member aktif untuk cache offline di layar Kasir (POS)
+     */
+    public function posCache(Request $request): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+
+        $members = Member::with([
+            'memberType:id,name,discount_percent',
+            'wallet:member_id,balance,credit_used',
+        ])
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->orderBy('name')
+            ->get()
+            ->map(fn (Member $m) => [
+                'id' => $m->id,
+                'member_no' => $m->member_no,
+                'card_code' => $m->card_code,
+                'name' => $m->name,
+                'phone' => $m->phone,
+                'discount_percent' => (float) ($m->memberType?->discount_percent ?? 0),
+                'wallet_balance' => (int) ($m->wallet?->balance ?? 0),
+                'credit_limit' => (int) $m->credit_limit,
+                'credit_used' => (int) ($m->wallet?->credit_used ?? 0),
+            ])
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'data' => $members,
+        ]);
+    }
+
     // --- DEPARTMENTS: UPDATE & DELETE ---
     public function updateDepartment(Request $request, int $id): JsonResponse
     {
