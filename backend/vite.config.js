@@ -1,24 +1,55 @@
-import { defineConfig } from 'vite';
-import laravel from 'laravel-vite-plugin';
-import { bunny } from 'laravel-vite-plugin/fonts';
-import tailwindcss from '@tailwindcss/vite';
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+import { VitePWA } from "vite-plugin-pwa";
+import path from "path";
 
 export default defineConfig({
     plugins: [
-        laravel({
-            input: ['resources/css/app.css', 'resources/js/app.js'],
-            refresh: true,
-            fonts: [
-                bunny('Instrument Sans', {
-                    weights: [400, 500, 600],
-                }),
-            ],
-        }),
+        react(),
         tailwindcss(),
+        VitePWA({
+            registerType: "autoUpdate",
+            includeAssets: ["pwa-icon.svg"],
+            manifest: {
+                name: "Neraca POS",
+                short_name: "Neraca POS",
+                description: "Aplikasi Kasir (POS) Modular Siap Offline",
+                theme_color: "#1c1c1e",
+                background_color: "#F5F6FA",
+                display: "standalone",
+                start_url: "/pos",
+                icons: [
+                    {
+                        src: "/pwa-icon.svg",
+                        sizes: "any",
+                        type: "image/svg+xml",
+                        purpose: "any maskable",
+                    },
+                ],
+            },
+            workbox: {
+                globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
+                navigateFallback: "/index.html",
+                navigateFallbackDenylist: [/^\/api\//],
+                runtimeCaching: [
+                    {
+                        urlPattern: /\/api\/v1\//i,
+                        handler: "NetworkOnly",
+                    },
+                ],
+            },
+            devOptions: {
+                enabled: false,
+            },
+        }),
     ],
-    server: {
-        watch: {
-            ignored: ['**/storage/framework/views/**'],
+    resolve: {
+        alias: {
+            "@": path.resolve(__dirname, "./src"),
         },
+    },
+    server: {
+        port: 5173,
     },
 });

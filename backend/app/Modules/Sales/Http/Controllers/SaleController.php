@@ -16,7 +16,9 @@ use App\Modules\Member\Models\Member;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Carbon\Carbon;
+use Illuminate\Database\QueryException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use App\Modules\Cash\Models\CashMovement;
 
 class SaleController extends Controller
@@ -234,9 +236,16 @@ class SaleController extends Controller
     {
         $isHold = $request->input('status') === 'hold';
 
+        $payload = $request->all();
+        $idempotencyHeader = trim((string) $request->header('Idempotency-Key', ''));
+        if (empty($payload['uuid']) && $idempotencyHeader !== '') {
+            $payload['uuid'] = $idempotencyHeader;
+        }
+
         $rules = [
             'outlet_id' => 'required|exists:outlets,id',
             'uuid' => 'nullable|uuid',
+            'sold_at' => 'nullable|date',
             'items' => 'required|array|min:1',
             'items.*.variant_id' => 'required|exists:product_variants,id',
             'items.*.unit_id' => 'required|exists:units,id',
@@ -253,7 +262,7 @@ class SaleController extends Controller
             $rules['payments.*.amount'] = 'required|integer|min:0';
         }
 
-        $validator = Validator::make($request->all(), $rules);
+        $validator = Validator::make($payload, $rules);
 
         if ($validator->fails()) {
             return response()->json([
@@ -266,7 +275,7 @@ class SaleController extends Controller
         try {
             $user = $request->user();
             $sale = $this->createSaleService->execute(
-                $request->all(),
+                $payload,
                 $user->id,
                 $user->tenant_id
             );
@@ -613,5 +622,182 @@ class SaleController extends Controller
                 'message' => $e->getMessage(),
             ], 400);
         }
+    }
+
+    public function syncOffline(Request $request): JsonResponse
+    {
+        $batchValidator = Validator::make($request->all(), [
+            'sales' => 'required|array|min:1|max:100',
+        ]);
+
+        if ($batchValidator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Format batch sinkronisasi tidak valid (1 sampai 100 transaksi per permintaan).',
+                'errors' => $batchValidator->errors(),
+            ], 422);
+        }
+
+        $user = $request->user();
+        $salesInput = $request->input('sales', []);
+
+        $results = [];
+        $summary = [
+            'total' => count($salesInput),
+            'synced' => 0,
+            'already_synced' => 0,
+            'conflict' => 0,
+            'failed' => 0,
+        ];
+
+        $itemRules = [
+            'uuid' => 'required|uuid',
+            'outlet_id' => 'required|integer|exists:outlets,id',
+            'shift_id' => 'nullable|integer|exists:shifts,id',
+            'member_id' => 'nullable|integer|exists:members,id',
+            'sold_at' => 'nullable|date',
+            'note' => 'nullable|string|max:500',
+            'items' => 'required|array|min:1',
+            'items.*.variant_id' => 'required|integer|exists:product_variants,id',
+            'items.*.unit_id' => 'required|integer|exists:units,id',
+            'items.*.name_snapshot' => 'required|string',
+            'items.*.sku_snapshot' => 'required|string',
+            'items.*.qty' => 'required|numeric|min:0.001',
+            'items.*.unit_price' => 'required|integer|min:0',
+            'payments' => 'required|array|min:1',
+            'payments.*.payment_method_id' => 'required|integer|exists:payment_methods,id',
+            'payments.*.amount' => 'required|integer|min:0',
+        ];
+
+        $relations = ['items', 'payments.paymentMethod', 'cashier', 'member.memberType', 'member.wallet'];
+
+        foreach ($salesInput as $rawSale) {
+            $rawUuid = is_array($rawSale) ? (string) ($rawSale['uuid'] ?? '') : '';
+
+            $itemValidator = Validator::make(is_array($rawSale) ? $rawSale : [], $itemRules);
+            if ($itemValidator->fails()) {
+                $summary['failed']++;
+                $results[] = [
+                    'uuid' => $rawUuid,
+                    'status' => 'failed',
+                    'conflict_type' => 'validation',
+                    'message' => $itemValidator->errors()->first(),
+                ];
+                continue;
+            }
+
+            $uuid = $rawSale['uuid'];
+
+            // 1. Cek idempotensi (scoped ke tenant) sebelum menjalankan CreateSaleService
+            $existing = Sale::with($relations)
+                ->where('tenant_id', $user->tenant_id)
+                ->where('uuid', $uuid)
+                ->first();
+
+            if ($existing) {
+                $summary['already_synced']++;
+                $results[] = [
+                    'uuid' => $uuid,
+                    'status' => 'already_synced',
+                    'receipt_no' => $existing->receipt_no,
+                    'sale' => $existing,
+                    'message' => 'Transaksi sudah pernah tersinkron sebelumnya.',
+                ];
+                continue;
+            }
+
+            $rawSale['status'] = 'completed';
+
+            try {
+                $sale = $this->createSaleService->execute(
+                    $rawSale,
+                    $user->id,
+                    $user->tenant_id
+                );
+
+                $summary['synced']++;
+                $results[] = [
+                    'uuid' => $uuid,
+                    'status' => 'synced',
+                    'receipt_no' => $sale->receipt_no,
+                    'sale' => $sale,
+                    'message' => 'Berhasil disinkronkan.',
+                ];
+            } catch (HttpExceptionInterface $e) {
+                $msg = $e->getMessage();
+                $lower = mb_strtolower($msg);
+                $conflictType = 'business';
+                if (str_contains($lower, 'shift')) {
+                    $conflictType = 'shift_closed';
+                } elseif (str_contains($lower, 'stok')) {
+                    $conflictType = 'stock';
+                } elseif (str_contains($lower, 'saldo')) {
+                    $conflictType = 'wallet_balance';
+                } elseif (str_contains($lower, 'plafon') || str_contains($lower, 'kasbon')) {
+                    $conflictType = 'credit_limit';
+                }
+
+                $summary['conflict']++;
+                $results[] = [
+                    'uuid' => $uuid,
+                    'status' => 'conflict',
+                    'conflict_type' => $conflictType,
+                    'http_status' => $e->getStatusCode(),
+                    'message' => $msg,
+                ];
+            } catch (QueryException $e) {
+                // Tangani race condition unik pada sales.uuid (PostgreSQL SQLSTATE 23505)
+                if ((string) $e->getCode() === '23505' || str_contains($e->getMessage(), 'sales_uuid_unique')) {
+                    $raceExisting = Sale::with($relations)
+                        ->where('tenant_id', $user->tenant_id)
+                        ->where('uuid', $uuid)
+                        ->first();
+
+                    if ($raceExisting) {
+                        $summary['already_synced']++;
+                        $results[] = [
+                            'uuid' => $uuid,
+                            'status' => 'already_synced',
+                            'receipt_no' => $raceExisting->receipt_no,
+                            'sale' => $raceExisting,
+                            'message' => 'Transaksi sudah pernah tersinkron sebelumnya.',
+                        ];
+                        continue;
+                    }
+                }
+
+                $summary['failed']++;
+                $results[] = [
+                    'uuid' => $uuid,
+                    'status' => 'failed',
+                    'conflict_type' => 'database',
+                    'message' => 'Gagal menyimpan transaksi ke database.',
+                ];
+            } catch (\Throwable $e) {
+                $summary['failed']++;
+                $results[] = [
+                    'uuid' => $uuid,
+                    'status' => 'failed',
+                    'conflict_type' => 'server',
+                    'message' => $e->getMessage(),
+                ];
+            }
+        }
+
+        if ($summary['synced'] > 0 || $summary['conflict'] > 0 || $summary['failed'] > 0) {
+            activity('sales')
+                ->causedBy($user)
+                ->withProperties($summary)
+                ->log("Sinkronisasi offline: {$summary['synced']} baru, {$summary['already_synced']} duplikat, {$summary['conflict']} konflik, {$summary['failed']} gagal");
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Sinkronisasi transaksi offline selesai diproses.',
+            'data' => [
+                'summary' => $summary,
+                'results' => $results,
+            ],
+        ]);
     }
 }

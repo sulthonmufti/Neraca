@@ -166,7 +166,9 @@ class CreateSaleService
                 'paid_total' => $paidTotal,
                 'change_total' => $changeTotal,
                 'note' => $data['note'] ?? null,
-                'sold_at' => $data['sold_at'] ?? now(),
+                'sold_at' => !empty($data['sold_at'])
+                    ? Carbon::parse($data['sold_at'])->utc()->toIso8601String()
+                    : now()->utc()->toIso8601String(),
             ]);
 
             // Simpan Sale Items
