@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   Clock,
+  CloudOff,
   CreditCard,
   History,
   Loader2,
@@ -15,26 +16,30 @@ import {
   Trash2,
   UserCheck,
   Wallet,
+  Wifi,
+  WifiOff,
   X,
 } from 'lucide-react';
-import { api } from '../../lib/api';
+import { api, isNetworkError } from '../../lib/api';
 import { useAuthStore } from '../../stores/authStore';
-import { useCartStore, type CatalogItem } from '../../stores/cartStore';
-import { ReceiptModal, type OutletReceiptInfo, type ReceiptData } from './ReceiptModal';
+import { useCartStore } from '../../stores/cartStore';
+import { ReceiptModal, type ReceiptData } from './ReceiptModal';
 import { TodayHistoryModal } from './TodayHistoryModal';
 import { MemberWalletModal } from '../member/MemberWalletModal';
-
-interface Category {
-  id: number;
-  name: string;
-}
-
-interface PaymentMethod {
-  id: number;
-  code: string;
-  name: string;
-  type: string;
-}
+import {
+  OFFLINE_LIMITS,
+  deductLocalCatalogStock,
+  getPendingMemberOfflineUsage,
+  getSnapshot,
+  lookupCachedMember,
+  offlineDb,
+  saveSnapshot,
+  type CachedCatalogPayload,
+  type CachedMember,
+  type CachedPaymentMethod,
+} from '../../lib/db-offline';
+import { useOfflineSync } from '../../hooks/useOfflineSync';
+import { OfflineQueueModal } from './OfflineQueueModal';
 
 interface HoldSale {
   id: number;
@@ -74,7 +79,7 @@ const formatRp = (n: number) =>
   }).format(n);
 
 // Saldo Member & Kasbon hanya tersedia bila sudah ada member
-const filterPaymentMethods = (list: PaymentMethod[], memberId: number | null) =>
+const filterPaymentMethods = <T extends { type: string }>(list: T[], memberId: number | null) =>
   list.filter((m) => {
     if (m.type === 'member_balance' || m.type === 'member_credit') return !!memberId;
     return true;
@@ -84,6 +89,8 @@ export function PosPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const outletId = useAuthStore((s) => s.outletId);
+  const { isOnline, isSyncing, counts: offlineCounts, triggerSync } = useOfflineSync(outletId);
+  const [offlineQueueOpen, setOfflineQueueOpen] = useState(false);
 
   const {
     activeHoldId,
@@ -130,37 +137,88 @@ export function PosPage() {
     }
   }, [member]);
 
-  // 1. Cek Shift Aktif
+  // 1. Shift Aktif (fallback ke snapshot jika offline)
   const { data: currentShift, isLoading: loadingShift } = useQuery({
     queryKey: ['current-shift', outletId],
+    networkMode: 'always',
     queryFn: async () => {
-      const res = await api.get('/shifts/current', { params: { outlet_id: outletId } });
-      return res.data?.data ?? null;
+      try {
+        const res = await api.get('/shifts/current', { params: { outlet_id: outletId } });
+        const shiftData = res.data?.data ?? null;
+        await saveSnapshot(`shift:${outletId}`, shiftData);
+        return shiftData;
+      } catch (err) {
+        if (isNetworkError(err)) {
+          const cached = await getSnapshot<any>(`shift:${outletId}`);
+          return cached?.data ?? null;
+        }
+        throw err;
+      }
     },
   });
 
-  // 2. Ambil Katalog Produk
-  const { data: catalogData, isLoading: loadingCatalog } = useQuery<{
-    outlet?: OutletReceiptInfo;
-    categories: Category[];
-    items: CatalogItem[];
-  }>({
+  // 2. Katalog Produk (fallback ke snapshot jika offline)
+  const { data: catalogData, isLoading: loadingCatalog } = useQuery<CachedCatalogPayload>({
     queryKey: ['pos-catalog', outletId],
+    networkMode: 'always',
     queryFn: async () => {
-      const res = await api.get('/pos/catalog', { params: { outlet_id: outletId } });
-      return res.data?.data ?? { categories: [], items: [] };
+      try {
+        const res = await api.get('/pos/catalog', { params: { outlet_id: outletId } });
+        const payload = res.data?.data ?? { categories: [], items: [] };
+        await saveSnapshot(`catalog:${outletId}`, payload);
+        return payload;
+      } catch (err) {
+        if (isNetworkError(err)) {
+          const cached = await getSnapshot<CachedCatalogPayload>(`catalog:${outletId}`);
+          return cached?.data ?? { categories: [], items: [] };
+        }
+        throw err;
+      }
     },
     enabled: !!currentShift,
   });
 
-  // 3. Ambil Metode Pembayaran
-  const { data: paymentMethods = [] } = useQuery<PaymentMethod[]>({
+  // 3. Metode Pembayaran (fallback ke snapshot jika offline)
+  const { data: paymentMethods = [] } = useQuery<CachedPaymentMethod[]>({
     queryKey: ['payment-methods'],
+    networkMode: 'always',
     queryFn: async () => {
-      const res = await api.get('/payment-methods');
-      return res.data?.data ?? [];
+      try {
+        const res = await api.get('/payment-methods');
+        const list = res.data?.data ?? [];
+        await saveSnapshot('payment_methods', list);
+        return list;
+      } catch (err) {
+        if (isNetworkError(err)) {
+          const cached = await getSnapshot<CachedPaymentMethod[]>('payment_methods');
+          return cached?.data ?? [];
+        }
+        throw err;
+      }
     },
     enabled: !!currentShift,
+  });
+
+  // Prefetch Cache Member Ringan (untuk lookup offline)
+  useQuery<CachedMember[]>({
+    queryKey: ['pos-members-cache'],
+    networkMode: 'always',
+    queryFn: async () => {
+      try {
+        const res = await api.get('/members/pos-cache');
+        const list = res.data?.data ?? [];
+        await saveSnapshot('members_cache', list);
+        return list;
+      } catch (err) {
+        if (isNetworkError(err)) {
+          const cached = await getSnapshot<CachedMember[]>('members_cache');
+          return cached?.data ?? [];
+        }
+        throw err;
+      }
+    },
+    enabled: !!currentShift,
+    staleTime: 60000,
   });
 
   // 4. Ambil Daftar Hold Bill
@@ -203,7 +261,7 @@ export function PosPage() {
     }
   };
 
-  // Lookup Member
+  // Lookup Member (online, dengan fallback ke cache perangkat saat offline)
   const handleLookupMember = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!memberCode.trim()) return;
@@ -212,18 +270,38 @@ export function PosPage() {
       const res = await api.get('/members/lookup', { params: { code: memberCode.trim() } });
       const m = res.data?.data;
       if (m) {
+        const pending = await getPendingMemberOfflineUsage(m.id);
         setMember({
           id: m.id,
           name: m.name,
           member_no: m.member_no,
           discount_percent: Number(m.member_type?.discount_percent ?? 0),
         });
-        setMemberWalletBalance(Number(m.wallet?.balance ?? 0));
+        setMemberWalletBalance(Math.max(0, Number(m.wallet?.balance ?? 0) - pending.walletPending));
         setMemberCreditLimit(Number(m.credit_limit ?? 0));
-        setMemberCreditUsed(Number(m.wallet?.credit_used ?? 0));
+        setMemberCreditUsed(Number(m.wallet?.credit_used ?? 0) + pending.creditPending);
         setMemberCode('');
       }
-    } catch {
+    } catch (err) {
+      if (isNetworkError(err)) {
+        const cached = await lookupCachedMember(memberCode);
+        if (cached) {
+          const pending = await getPendingMemberOfflineUsage(cached.id);
+          setMember({
+            id: cached.id,
+            name: cached.name,
+            member_no: cached.member_no,
+            discount_percent: cached.discount_percent,
+          });
+          setMemberWalletBalance(Math.max(0, cached.wallet_balance - pending.walletPending));
+          setMemberCreditLimit(cached.credit_limit);
+          setMemberCreditUsed(cached.credit_used + pending.creditPending);
+          setMemberCode('');
+          return;
+        }
+        setErrorMsg('Offline: kode member tidak ditemukan di cache perangkat.');
+        return;
+      }
       setErrorMsg('Kode member tidak ditemukan.');
     }
   };
@@ -328,8 +406,97 @@ export function PosPage() {
       reference: p.reference,
     }));
 
-  // Mutation: Simpan Transaksi (Baru atau Update Hold Bill)
+  // Simpan transaksi ke antrean IndexedDB (dipakai saat offline / koneksi putus saat checkout)
+  const saveToOfflineQueue = async (
+    clientUuid: string,
+    paymentsPayload: { payment_method_id: number; amount: number; reference: string | null }[],
+    walletAmt: number,
+    creditAmt: number
+  ) => {
+    const soldAt = new Date().toISOString();
+    const mappedItems = items.map((i) => ({
+      variant_id: i.variant_id,
+      unit_id: i.unit_id,
+      name_snapshot: i.name_snapshot,
+      sku_snapshot: i.sku_snapshot,
+      qty: i.qty,
+      unit_price: i.unit_price,
+    }));
+    const totalPaid = paymentsPayload.reduce((sum, p) => sum + p.amount, 0);
+    const change = Math.max(0, totalPaid - grandTotal);
+    const receiptPayments = mapPaymentsForReceipt(paymentsPayload);
+
+    await offlineDb.offline_sales.put({
+      uuid: clientUuid,
+      outlet_id: outletId,
+      shift_id: currentShift?.shift?.id ?? null,
+      member_id: member?.id ?? null,
+      member_name: member?.name ?? null,
+      subtotal,
+      discount_total: discountTotal,
+      grand_total: grandTotal,
+      paid_total: totalPaid,
+      change_total: change,
+      wallet_amount: walletAmt,
+      credit_amount: creditAmt,
+      sold_at: soldAt,
+      items: mappedItems,
+      payments: paymentsPayload,
+      receipt_payments: receiptPayments,
+      status: 'pending',
+      attempts: 0,
+      created_at: soldAt,
+    });
+
+    const updatedCatalog = await deductLocalCatalogStock(outletId, mappedItems);
+    if (updatedCatalog) {
+      queryClient.setQueryData(['pos-catalog', outletId], updatedCatalog);
+    }
+    if (walletAmt > 0) {
+      setMemberWalletBalance((prev) => Math.max(0, prev - walletAmt));
+    }
+    if (creditAmt > 0) {
+      setMemberCreditUsed((prev) => prev + creditAmt);
+    }
+
+    window.dispatchEvent(new CustomEvent('neraca:offline-queue-updated'));
+
+    return {
+      offline: true as const,
+      uuid: clientUuid,
+      sold_at: soldAt,
+      paymentsPayload,
+      receiptPayments,
+      totalPaid,
+      change,
+    };
+  };
+
+  // Batas pemakaian Saldo Member / Kasbon pada transaksi offline
+  const assertOfflineLimits = async (walletAmt: number, creditAmt: number) => {
+    if (walletAmt > OFFLINE_LIMITS.MAX_WALLET_PER_TX) {
+      throw new Error(
+        `Batas offline Saldo Member maksimal ${formatRp(OFFLINE_LIMITS.MAX_WALLET_PER_TX)} per transaksi.`
+      );
+    }
+    if (creditAmt > OFFLINE_LIMITS.MAX_CREDIT_PER_TX) {
+      throw new Error(
+        `Batas offline Kasbon maksimal ${formatRp(OFFLINE_LIMITS.MAX_CREDIT_PER_TX)} per transaksi.`
+      );
+    }
+    if (member && (walletAmt > 0 || creditAmt > 0)) {
+      const pending = await getPendingMemberOfflineUsage(member.id);
+      if (pending.pendingCount >= OFFLINE_LIMITS.MAX_MEMBER_TX_PENDING) {
+        throw new Error(
+          `Maksimal ${OFFLINE_LIMITS.MAX_MEMBER_TX_PENDING} transaksi saldo/kasbon offline per member sebelum sinkronisasi.`
+        );
+      }
+    }
+  };
+
+  // Mutation: Simpan Transaksi (Baru, Update Hold Bill, atau antrean offline)
   const checkoutMutation = useMutation({
+    networkMode: 'always',
     mutationFn: async (mode: 'completed' | 'hold') => {
       const paymentsPayload = mode === 'completed' ? buildPaymentsPayload() : [];
       const mappedItems = items.map((i) => ({
@@ -340,6 +507,13 @@ export function PosPage() {
         qty: i.qty,
         unit_price: i.unit_price,
       }));
+
+      if (mode === 'hold' && !isOnline) {
+        throw new Error('Hold Bill memerlukan koneksi internet.');
+      }
+      if (activeHoldId && !isOnline) {
+        throw new Error('Pelunasan atau perubahan Hold Bill memerlukan koneksi internet.');
+      }
 
       // Jika sedang mengedit Hold Bill yang sudah ada
       if (activeHoldId) {
@@ -359,23 +533,79 @@ export function PosPage() {
       }
 
       // Transaksi baru
+      const clientUuid = crypto.randomUUID();
       const payload: Record<string, unknown> = {
         outlet_id: outletId,
         shift_id: currentShift?.shift?.id,
         member_id: member?.id ?? null,
-        uuid: crypto.randomUUID(),
+        uuid: clientUuid,
         status: mode,
         items: mappedItems,
       };
 
+      let walletAmt = 0;
+      let creditAmt = 0;
+
       if (mode === 'completed') {
         payload.payments = paymentsPayload;
+
+        for (const p of paymentsPayload) {
+          const type = paymentMethods.find((m) => m.id === p.payment_method_id)?.type;
+          if (type === 'member_balance') walletAmt += p.amount;
+          if (type === 'member_credit') creditAmt += p.amount;
+        }
+
+        // Sedang offline: cek batas offline, lalu simpan ke antrean lokal
+        if (!isOnline) {
+          await assertOfflineLimits(walletAmt, creditAmt);
+          return saveToOfflineQueue(clientUuid, paymentsPayload, walletAmt, creditAmt);
+        }
       }
 
-      const res = await api.post('/sales', payload);
-      return { res: res.data, mode, paymentsPayload };
+      try {
+        const res = await api.post('/sales', payload);
+        return { res: res.data, mode, paymentsPayload };
+      } catch (err) {
+        // Koneksi tiba-tiba putus saat klik Bayar: tetap simpan ke antrean offline
+        if (mode === 'completed' && isNetworkError(err)) {
+          await assertOfflineLimits(walletAmt, creditAmt);
+          return saveToOfflineQueue(clientUuid, paymentsPayload, walletAmt, creditAmt);
+        }
+        throw err;
+      }
     },
-    onSuccess: ({ res, mode, paymentsPayload }) => {
+    onSuccess: (result) => {
+      // Transaksi tersimpan di antrean offline -> struk sementara
+      if ('offline' in result) {
+        const ref = result.uuid.slice(0, 8).toUpperCase();
+        setReceipt({
+          receipt_no: `OFF-${ref}`,
+          sold_at: result.sold_at,
+          member_name: member?.name ?? null,
+          items: items.map((i) => ({
+            name_snapshot: i.name_snapshot,
+            qty: i.qty,
+            unit_price: i.unit_price,
+          })),
+          subtotal,
+          discount_total: discountTotal,
+          grand_total: grandTotal,
+          paid_total: result.totalPaid,
+          change_total: result.change,
+          payment_method_name:
+            result.receiptPayments.map((p) => p.method_name).join(' + ') || 'Tunai',
+          payments: result.receiptPayments,
+          is_offline: true,
+          offline_ref: ref,
+        });
+        clearCart();
+        setPayModalOpen(false);
+        setPaymentRows([]);
+        setErrorMsg(null);
+        return;
+      }
+
+      const { res, mode, paymentsPayload } = result;
       const sale = res?.data;
       if (
         sale?.member?.wallet?.balance !== undefined &&
@@ -423,9 +653,11 @@ export function PosPage() {
     },
     onError: (err: any) => {
       setErrorMsg(
-        err.response?.data?.error ||
-          err.response?.data?.message ||
-          'Gagal memproses transaksi.'
+        err.response
+          ? err.response.data?.error ||
+              err.response.data?.message ||
+              'Gagal memproses transaksi.'
+          : err.message || 'Gagal memproses transaksi.'
       );
     },
   });
@@ -671,6 +903,37 @@ export function PosPage() {
             />
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setOfflineQueueOpen(true)}
+              className={`h-11 px-3.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                !isOnline
+                  ? 'bg-amber-50 text-amber-700 hover:bg-amber-100'
+                  : offlineCounts.conflict > 0 || offlineCounts.failed > 0
+                  ? 'bg-rose-50 text-rose-600 hover:bg-rose-100'
+                  : offlineCounts.pending > 0
+                  ? 'bg-[#ede9fe] text-[#5b4bc4] hover:bg-[#e1dbfc]'
+                  : 'bg-[#F5F6FA] text-emerald-700 hover:bg-slate-200/70'
+              }`}
+              title="Status koneksi & antrean transaksi offline"
+            >
+              {!isOnline ? (
+                <WifiOff className="w-4 h-4" />
+              ) : isSyncing ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : offlineCounts.conflict > 0 ? (
+                <CloudOff className="w-4 h-4" />
+              ) : (
+                <Wifi className="w-4 h-4" />
+              )}
+              <span>{!isOnline ? 'Offline' : isSyncing ? 'Sinkron...' : 'Online'}</span>
+              {offlineCounts.unsynced > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-[#1c1c1e] text-white text-[10px]">
+                  {offlineCounts.unsynced}
+                </span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => setTodayHistoryOpen(true)}
@@ -1324,6 +1587,21 @@ export function PosPage() {
           outletId={outletId}
           onSuccessTopup={(newBal) => setMemberWalletBalance(newBal)}
           onClose={() => setPosWalletModalOpen(false)}
+        />
+      )}
+
+      {/* MODAL ANTREAN TRANSAKSI OFFLINE */}
+      {offlineQueueOpen && (
+        <OfflineQueueModal
+          isOnline={isOnline}
+          isSyncing={isSyncing}
+          currentShiftId={currentShift?.shift?.id ?? null}
+          onSync={triggerSync}
+          onReprint={(reprintReceipt) => {
+            setOfflineQueueOpen(false);
+            setReceipt(reprintReceipt);
+          }}
+          onClose={() => setOfflineQueueOpen(false)}
         />
       )}
     </div>

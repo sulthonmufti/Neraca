@@ -11,6 +11,7 @@ use App\Modules\Member\Models\CreditTransaction;
 use App\Modules\Member\Models\Member;
 use App\Modules\Member\Models\MemberBill;
 use App\Modules\Member\Models\MemberWallet;
+use App\Modules\Member\Models\WalletTransaction;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -49,8 +50,8 @@ class PayMemberCreditService
                 throw new HttpException(422, 'Metode pembayaran tidak valid atau sedang nonaktif.');
             }
 
-            if (in_array($method->type, ['member_balance', 'member_credit'], true)) {
-                throw new HttpException(422, 'Pelunasan kasbon tidak dapat dibayar menggunakan Saldo Member atau Kasbon.');
+            if ($method->type === 'member_credit') {
+                throw new HttpException(422, 'Pelunasan kasbon tidak dapat dibayar menggunakan Kasbon lagi.');
             }
 
             $outletId = !empty($data['outlet_id']) ? (int) $data['outlet_id'] : null;
@@ -84,6 +85,15 @@ class PayMemberCreditService
                 throw new HttpException(
                     422,
                     'Nominal pelunasan melebihi total kasbon aktif (Rp ' . number_format($currentDebt, 0, ',', '.') . ').'
+                );
+            }
+
+            $isWalletPayment = $method->type === 'member_balance';
+            $currentBalance = (int) $wallet->balance;
+            if ($isWalletPayment && $currentBalance < $amount) {
+                throw new HttpException(
+                    422,
+                    'Saldo member tidak mencukupi (tersedia: Rp ' . number_format($currentBalance, 0, ',', '.') . ').'
                 );
             }
 
@@ -145,7 +155,12 @@ class PayMemberCreditService
             }
 
             $newCreditUsed = $currentDebt - $amount;
-            $wallet->update(['credit_used' => $newCreditUsed]);
+            $newBalance = $isWalletPayment ? ($currentBalance - $amount) : $currentBalance;
+
+            $wallet->update([
+                'balance' => $newBalance,
+                'credit_used' => $newCreditUsed,
+            ]);
 
             // Alokasikan pembayaran ke tagihan spesifik atau FIFO ke tagihan tertua yang belum lunas
             if ($targetBill) {
@@ -182,6 +197,29 @@ class PayMemberCreditService
                 }
             }
 
+            $reference = !empty($data['reference']) ? trim((string) $data['reference']) : null;
+
+            // Tulis ledger pengurangan Saldo Member (tidak mencatat cash_movements karena kas sudah masuk saat top-up)
+            if ($isWalletPayment) {
+                WalletTransaction::create([
+                    'tenant_id' => $tenantId,
+                    'outlet_id' => $outletId,
+                    'member_id' => $member->id,
+                    'type' => 'credit_payment',
+                    'amount' => -1 * $amount,
+                    'balance_after' => $newBalance,
+                    'payment_method_id' => $method->id,
+                    'reference' => $reference ?? $targetBill?->bill_no,
+                    'note' => !empty($data['note'])
+                        ? trim((string) $data['note'])
+                        : ($targetBill
+                            ? "Pelunasan tagihan #{$targetBill->bill_no} via Saldo Member"
+                            : 'Pelunasan kasbon via Saldo Member'),
+                    'created_by' => $userId,
+                    'created_at' => now(),
+                ]);
+            }
+
             $tx = CreditTransaction::create([
                 'tenant_id' => $tenantId,
                 'outlet_id' => $outletId,
@@ -191,24 +229,31 @@ class PayMemberCreditService
                 'balance_after' => $newCreditUsed,
                 'bill_id' => $targetBill?->id,
                 'payment_method_id' => $method->id,
-                'reference' => !empty($data['reference']) ? trim((string) $data['reference']) : null,
+                'reference' => $reference,
                 'note' => !empty($data['note'])
                     ? trim((string) $data['note'])
-                    : ($targetBill ? "Pelunasan tagihan #{$targetBill->bill_no}" : 'Pelunasan kasbon member'),
+                    : ($targetBill
+                        ? "Pelunasan tagihan #{$targetBill->bill_no}"
+                        : ($isWalletPayment ? 'Pelunasan kasbon dari Saldo Member' : 'Pelunasan kasbon member')),
                 'created_by' => $userId,
                 'created_at' => now(),
             ]);
 
+            $logProps = [
+                'member_no' => $member->member_no,
+                'bill_no' => $targetBill?->bill_no,
+                'amount' => $amount,
+                'credit_used_after' => $newCreditUsed,
+                'method' => $method->name,
+            ];
+            if ($isWalletPayment) {
+                $logProps['wallet_balance_after'] = $newBalance;
+            }
+
             activity('member')
                 ->causedBy(User::find($userId))
                 ->performedOn($member)
-                ->withProperties([
-                    'member_no' => $member->member_no,
-                    'bill_no' => $targetBill?->bill_no,
-                    'amount' => $amount,
-                    'credit_used_after' => $newCreditUsed,
-                    'method' => $method->name,
-                ])
+                ->withProperties($logProps)
                 ->log("Pelunasan kasbon {$member->name} sebesar Rp " . number_format($amount, 0, ',', '.'));
 
             return $tx->load(['paymentMethod', 'creator', 'bill']);

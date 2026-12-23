@@ -94,6 +94,7 @@ class MemberCreditController extends Controller
                 'credit_limit' => $creditLimit,
                 'credit_used' => $creditUsed,
                 'credit_available' => max(0, $creditLimit - $creditUsed),
+                'wallet_balance' => (int) ($member->wallet?->balance ?? 0),
                 'open_bills' => $openBills,
                 'transactions' => $transactions,
             ],

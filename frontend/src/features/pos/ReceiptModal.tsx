@@ -25,6 +25,8 @@ export interface ReceiptData {
   change_total: number;
   payment_method_name: string;
   payments?: ReceiptPaymentItem[];
+  is_offline?: boolean;
+  offline_ref?: string;
 }
 
 export interface OutletReceiptInfo {
@@ -136,9 +138,13 @@ export function ReceiptModal({ receipt, outlet, onClose }: Props) {
       >
         {/* Header Modal (Tetap di atas) */}
         <div className="flex items-center justify-between mb-4 shrink-0 print:hidden">
-          <div className="flex items-center gap-2 text-emerald-600 font-semibold text-sm">
+          <div
+            className={`flex items-center gap-2 font-semibold text-sm ${
+              receipt.is_offline ? 'text-amber-600' : 'text-emerald-600'
+            }`}
+          >
             <CheckCircle2 className="w-5 h-5" />
-            Transaksi Berhasil
+            {receipt.is_offline ? 'Tersimpan Offline (Menunggu Sinkron)' : 'Transaksi Berhasil'}
           </div>
           <button
             type="button"
@@ -179,6 +185,12 @@ export function ReceiptModal({ receipt, outlet, onClose }: Props) {
               {outlet?.receipt_header && (
                 <div className="text-[10px] text-slate-600 mt-1 whitespace-pre-line">
                   {outlet.receipt_header}
+                </div>
+              )}
+              {receipt.is_offline && (
+                <div className="mt-1.5 py-0.5 px-2 bg-amber-100 text-amber-800 text-[9px] font-bold rounded">
+                  STRUK SEMENTARA — MENUNGGU SINKRON
+                  {receipt.offline_ref ? ` (${receipt.offline_ref})` : ''}
                 </div>
               )}
             </div>

@@ -267,4 +267,68 @@ class MemberCreditTest extends TestCase
             (int) DB::table('cash_movements')->where('shift_id', $shiftId)->sum('amount')
         );
     }
+    public function test_credit_repayment_with_member_balance_updates_both_ledgers_without_cash_movement(): void
+    {
+        $shiftId = $this->openShiftFor($this->kasir, 100000);
+        $walletMethod = PaymentMethod::where('tenant_id', $this->tenant->id)
+            ->where('code', 'MEMBER_BAL')
+            ->firstOrFail();
+
+        Sanctum::actingAs($this->kasir);
+
+        // 1. Top-up saldo via QRIS Rp 60.000 (kas laci tidak berubah)
+        $this->postJson("/api/v1/members/{$this->member->id}/topup", [
+            'outlet_id' => $this->outlet->id,
+            'payment_method_id' => $this->qrisMethod->id,
+            'amount' => 60000,
+        ])->assertCreated();
+
+        // 2. Belanja kasbon 4 x 25.000 - 10% = 90.000
+        $this->postJson('/api/v1/sales', [
+            'outlet_id' => $this->outlet->id,
+            'shift_id' => $shiftId,
+            'member_id' => $this->member->id,
+            'uuid' => (string) Str::uuid(),
+            'status' => 'completed',
+            'items' => [$this->buildSaleItemPayload(4, 25000)],
+            'payments' => [
+                ['payment_method_id' => $this->creditMethod->id, 'amount' => 90000],
+            ],
+        ])->assertCreated();
+
+        // 3. Lunasi kasbon Rp 60.000 memakai Saldo Member
+        $this->postJson("/api/v1/members/{$this->member->id}/credit-payments", [
+            'outlet_id' => $this->outlet->id,
+            'payment_method_id' => $walletMethod->id,
+            'amount' => 60000,
+        ])->assertCreated()
+            ->assertJsonPath('data.member.wallet.balance', 0)
+            ->assertJsonPath('data.member.wallet.credit_used', 30000);
+
+        // 4. Ditolak jika saldo sudah habis
+        $this->postJson("/api/v1/members/{$this->member->id}/credit-payments", [
+            'outlet_id' => $this->outlet->id,
+            'payment_method_id' => $walletMethod->id,
+            'amount' => 30000,
+        ])->assertStatus(422);
+
+        // 5. Pastikan kedua ledger cocok & kas laci tetap 0
+        $this->assertEquals(
+            0,
+            (int) DB::table('wallet_transactions')->where('member_id', $this->member->id)->sum('amount')
+        );
+        $this->assertEquals(
+            30000,
+            (int) DB::table('credit_transactions')->where('member_id', $this->member->id)->sum('amount')
+        );
+        $this->assertDatabaseHas('wallet_transactions', [
+            'member_id' => $this->member->id,
+            'type' => 'credit_payment',
+            'amount' => -60000,
+        ]);
+        $this->assertEquals(
+            0,
+            (int) DB::table('cash_movements')->where('shift_id', $shiftId)->sum('amount')
+        );
+    }
 }

@@ -104,7 +104,7 @@ export function MemberCreditModal({
     queryFn: async () => {
       const res = await api.get('/payment-methods');
       const all = (res.data?.data ?? []) as PaymentMethod[];
-      return all.filter((m) => !['member_balance', 'member_credit'].includes(m.type));
+      return all.filter((m) => m.type !== 'member_credit');
     },
   });
 
@@ -116,6 +116,7 @@ export function MemberCreditModal({
     credit_limit: number;
     credit_used: number;
     credit_available: number;
+    wallet_balance?: number;
     open_bills: OpenBill[];
     transactions: CreditTx[];
   }>({
@@ -129,6 +130,7 @@ export function MemberCreditModal({
   const creditLimit = creditData?.credit_limit ?? member.credit_limit;
   const creditUsed = creditData?.credit_used ?? member.credit_used;
   const creditAvailable = creditData?.credit_available ?? Math.max(0, creditLimit - creditUsed);
+  const walletBalance = Number(creditData?.wallet_balance ?? 0);
   const openBills = creditData?.open_bills ?? [];
   const usedPercent = creditLimit > 0 ? Math.min(100, Math.round((creditUsed / creditLimit) * 100)) : 0;
 
@@ -136,6 +138,11 @@ export function MemberCreditModal({
   const maxPayable = selectedBill
     ? Math.max(0, selectedBill.total - selectedBill.paid)
     : creditUsed;
+
+  const numericAmount = Math.round(Number(amount) || 0);
+  const isWalletMethod = selectedMethod?.type === 'member_balance';
+  const walletInsufficient = isWalletMethod && !loadingHistory && numericAmount > walletBalance;
+  const showUseWalletBtn = isWalletMethod && !loadingHistory && walletBalance > 0 && walletBalance < maxPayable;
 
   const payMutation = useMutation({
     mutationFn: async () => {
@@ -158,9 +165,11 @@ export function MemberCreditModal({
       setErrorMsg(null);
       queryClient.invalidateQueries({ queryKey: ['members'] });
       queryClient.invalidateQueries({ queryKey: ['member-credit-transactions', member.id] });
+      queryClient.invalidateQueries({ queryKey: ['member-wallet-transactions', member.id] });
       queryClient.invalidateQueries({ queryKey: ['member-bills'] });
       queryClient.invalidateQueries({ queryKey: ['current-shift', outletId] });
       queryClient.invalidateQueries({ queryKey: ['member-payroll-batches'] });
+      queryClient.invalidateQueries({ queryKey: ['pos-members-cache'] });
       onSuccess?.(updatedUsed);
       setTab('history');
     },
@@ -222,6 +231,9 @@ export function MemberCreditModal({
               </div>
               <div className="text-[11px] text-slate-300 mt-0.5">
                 Sisa Limit: <b>{formatRp(creditAvailable)}</b> / {formatRp(creditLimit)}
+              </div>
+              <div className="text-[11px] text-emerald-400 mt-0.5">
+                Saldo Deposit: <b>{loadingHistory ? 'Memuat...' : formatRp(walletBalance)}</b>
               </div>
             </div>
 
@@ -324,7 +336,7 @@ export function MemberCreditModal({
                     onChange={(e) => setAmount(e.target.value)}
                     className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] text-base font-bold text-[#1c1c1e] focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
                   />
-                  <div className="grid grid-cols-3 gap-2 mt-2">
+                  <div className={`grid gap-2 mt-2 ${showUseWalletBtn ? 'grid-cols-4' : 'grid-cols-3'}`}>
                     <button
                       type="button"
                       onClick={() => setAmount(String(Math.max(1, Math.round(maxPayable * 0.25))))}
@@ -339,6 +351,15 @@ export function MemberCreditModal({
                     >
                       50%
                     </button>
+                    {showUseWalletBtn && (
+                      <button
+                        type="button"
+                        onClick={() => setAmount(String(walletBalance))}
+                        className="h-8 rounded-lg text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 cursor-pointer"
+                      >
+                        Pakai Saldo
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setAmount(String(maxPayable))}
@@ -353,26 +374,45 @@ export function MemberCreditModal({
                   <label className="block text-xs font-medium text-slate-500 mb-1.5">
                     Metode Pembayaran *
                   </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {paymentMethods.map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setPaymentMethodId(String(m.id))}
-                        className={`h-10 px-2.5 rounded-xl text-xs font-medium truncate transition cursor-pointer ${
-                          selectedMethodId === String(m.id)
-                            ? 'bg-[#1c1c1e] text-white'
-                            : 'bg-[#F5F6FA] text-slate-700 hover:bg-slate-200'
-                        }`}
-                      >
-                        {m.name}
-                      </button>
-                    ))}
+                  <div className="grid grid-cols-2 gap-2">
+                    {paymentMethods.map((m) => {
+                      const disabledMethod =
+                        m.type === 'member_balance' && !loadingHistory && walletBalance <= 0;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          disabled={disabledMethod}
+                          onClick={() => setPaymentMethodId(String(m.id))}
+                          className={`h-10 px-3 rounded-xl text-xs font-medium truncate transition ${
+                            selectedMethodId === String(m.id)
+                              ? 'bg-[#1c1c1e] text-white cursor-pointer'
+                              : disabledMethod
+                              ? 'bg-[#F5F6FA] text-slate-400 opacity-55 cursor-not-allowed'
+                              : 'bg-[#F5F6FA] text-slate-700 hover:bg-slate-200 cursor-pointer'
+                          }`}
+                        >
+                          {m.name}
+                        </button>
+                      );
+                    })}
                   </div>
                   {selectedMethod?.type === 'cash' && (
                     <p className="text-[11px] text-slate-400 mt-1">
                       Pelunasan tunai otomatis masuk ke kas laci pada shift aktif.
                     </p>
+                  )}
+                  {isWalletMethod && !loadingHistory && (
+                    walletInsufficient ? (
+                      <p className="text-[11px] text-rose-600 font-medium mt-1.5 flex items-center gap-1">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        Saldo deposit tidak mencukupi (tersedia: {formatRp(walletBalance)}).
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-emerald-700 mt-1">
+                        Memotong Saldo Deposit (tersedia: {formatRp(walletBalance)}) tanpa menambah kas laci.
+                      </p>
+                    )
                   )}
                 </div>
 
@@ -413,7 +453,13 @@ export function MemberCreditModal({
                   </button>
                   <button
                     type="submit"
-                    disabled={payMutation.isPending || !selectedMethodId || maxPayable <= 0}
+                    disabled={
+                      payMutation.isPending ||
+                      !selectedMethodId ||
+                      maxPayable <= 0 ||
+                      walletInsufficient ||
+                      (isWalletMethod && loadingHistory)
+                    }
                     className="px-5 h-11 rounded-xl bg-[#1c1c1e] hover:bg-black text-white text-xs font-semibold flex items-center gap-2 disabled:opacity-50 cursor-pointer"
                   >
                     {payMutation.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
