@@ -21,7 +21,7 @@ interface PaymentMethod {
 
 interface WalletTx {
   id: number;
-  type: 'topup' | 'payment' | 'refund' | 'adjustment' | 'reversal' | string;
+  type: 'topup' | 'payment' | 'credit_payment' | 'refund' | 'adjustment' | 'reversal' | string;
   amount: number;
   balance_after: number;
   reference: string | null;
@@ -57,6 +57,7 @@ const formatRp = (n: number) =>
 const TYPE_LABELS: Record<string, { label: string; badge: string }> = {
   topup: { label: 'Top-Up Saldo', badge: 'bg-emerald-50 text-emerald-700' },
   payment: { label: 'Belanja POS', badge: 'bg-rose-50 text-rose-600' },
+  credit_payment: { label: 'Bayar Kasbon', badge: 'bg-indigo-50 text-indigo-700' },
   refund: { label: 'Refund Retur', badge: 'bg-amber-50 text-amber-700' },
   reversal: { label: 'Batal (Void)', badge: 'bg-sky-50 text-sky-700' },
   adjustment: { label: 'Penyesuaian', badge: 'bg-slate-100 text-slate-600' },
@@ -121,6 +122,8 @@ export function MemberWalletModal({
       queryClient.invalidateQueries({ queryKey: ['members'] });
       queryClient.invalidateQueries({ queryKey: ['member-wallet-transactions', member.id] });
       queryClient.invalidateQueries({ queryKey: ['current-shift', outletId] });
+      queryClient.invalidateQueries({ queryKey: ['member-credit-transactions', member.id] });
+      queryClient.invalidateQueries({ queryKey: ['pos-members-cache'] });
       onSuccessTopup?.(updatedBal);
       setTab('history');
     },
