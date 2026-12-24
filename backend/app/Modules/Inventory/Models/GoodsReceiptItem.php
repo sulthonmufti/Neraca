@@ -23,6 +23,7 @@ class GoodsReceiptItem extends Model
         'line_total',
         'batch_no',
         'expired_date',
+        'purchase_order_item_id',
     ];
 
     protected function casts(): array
@@ -52,4 +53,8 @@ class GoodsReceiptItem extends Model
     {
         return $this->belongsTo(Unit::class, 'unit_id');
     }
+    public function purchaseOrderItem(): BelongsTo
+{
+    return $this->belongsTo(PurchaseOrderItem::class, 'purchase_order_item_id');
+}
 }
