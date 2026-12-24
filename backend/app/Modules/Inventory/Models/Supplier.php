@@ -18,12 +18,14 @@ class Supplier extends Model
         'email',
         'address',
         'is_active',
+        'term_days',
     ];
 
     protected function casts(): array
     {
         return [
             'is_active' => 'boolean',
+            'term_days' => 'integer'
         ];
     }
 

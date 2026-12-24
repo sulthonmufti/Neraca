@@ -14,6 +14,7 @@ use App\Modules\Catalog\Http\Controllers\PosCatalogController;
 use App\Modules\Catalog\Http\Controllers\CatalogManagementController;
 use App\Modules\Core\Http\Controllers\CoreController;
 use App\Modules\Member\Http\Controllers\MemberCreditController;
+use App\Modules\Inventory\Http\Controllers\PurchaseOrderController;
 
 // Route Publik (Tanpa Token)
 Route::prefix('v1')->group(function () {
@@ -104,6 +105,16 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
         Route::post('/inventory/stock-opnames', [StockOpnameController::class, 'store']);
         Route::get('/inventory/stocks', [StockLevelController::class, 'index']);
         Route::put('/inventory/stocks/reorder-point', [StockLevelController::class, 'updateReorderPoint']);
+
+        Route::put('/suppliers/{id}', [SupplierController::class, 'update']);
+        Route::delete('/suppliers/{id}', [SupplierController::class, 'destroy']);
+
+        Route::get('/inventory/purchase-orders', [PurchaseOrderController::class, 'index']);
+        Route::post('/inventory/purchase-orders', [PurchaseOrderController::class, 'store']);
+        Route::get('/inventory/purchase-orders/{id}', [PurchaseOrderController::class, 'show']);
+        Route::put('/inventory/purchase-orders/{id}', [PurchaseOrderController::class, 'update']);
+        Route::post('/inventory/purchase-orders/{id}/order', [PurchaseOrderController::class, 'order']);
+        Route::post('/inventory/purchase-orders/{id}/cancel', [PurchaseOrderController::class, 'cancel']);
     });
 
     // Member Management (Khusus member.manage)

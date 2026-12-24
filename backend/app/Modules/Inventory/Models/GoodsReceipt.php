@@ -23,6 +23,7 @@ class GoodsReceipt extends Model
         'note',
         'received_at',
         'user_id',
+        'purchase_order_id',
     ];
 
     protected function casts(): array
@@ -52,4 +53,8 @@ class GoodsReceipt extends Model
     {
         return $this->hasMany(GoodsReceiptItem::class, 'goods_receipt_id');
     }
+    public function purchaseOrder(): BelongsTo
+{
+    return $this->belongsTo(PurchaseOrder::class, 'purchase_order_id');
+}
 }
