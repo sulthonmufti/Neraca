@@ -212,6 +212,8 @@ class CreateGoodsReceiptService
             ]);
 
             // 5. Simpan Detail Item, Update HPP Moving Average, & Catat Ledger Stok
+            $costChanges = [];
+
             foreach ($preparedItems as $row) {
                 GoodsReceiptItem::create([
                     'goods_receipt_id' => $goodsReceipt->id,
@@ -241,12 +243,30 @@ class CreateGoodsReceiptService
                 $oldCost = (int) ($variant->cost_price ?? 0);
                 $incomingBaseQty = (float) $row['base_qty'];
                 $incomingBaseCost = (int) $row['base_unit_cost'];
+                $newCost = $oldCost;
 
                 if ($oldQty + $incomingBaseQty > 0) {
                     $newMovingAvgCost = (int) round(
                         (($oldQty * $oldCost) + ($incomingBaseQty * $incomingBaseCost)) / ($oldQty + $incomingBaseQty)
                     );
+                    $newCost = $newMovingAvgCost;
                     $variant->update(['cost_price' => $newMovingAvgCost]);
+                }
+
+                if ($newCost !== $oldCost) {
+                    $diff = $newCost - $oldCost;
+                    $costChanges[] = [
+                        'variant' => $variant,
+                        'variant_id' => $variant->id,
+                        'sku' => $variant->sku,
+                        'name' => $variant->product ? "{$variant->product->name} ({$variant->name})" : $variant->name,
+                        'old_cost' => $oldCost,
+                        'incoming_base_qty' => $incomingBaseQty,
+                        'incoming_base_unit_cost' => $incomingBaseCost,
+                        'new_cost' => $newCost,
+                        'diff' => $diff,
+                        'diff_percent' => $oldCost > 0 ? round(($diff / $oldCost) * 100, 2) : null,
+                    ];
                 }
 
                 // Catat ke Ledger Stok jika produk melacak stok (track_stock = true)
@@ -285,15 +305,41 @@ class CreateGoodsReceiptService
                 ]);
             }
 
+            $actor = User::find($userId);
+
+            // Strip objek model sebelum dimasukkan ke JSON properties
+            $costChangesSummary = array_map(
+                fn (array $c) => collect($c)->except('variant')->all(),
+                $costChanges
+            );
+
             activity('inventory')
-                ->causedBy(User::find($userId))
+                ->causedBy($actor)
                 ->performedOn($goodsReceipt)
                 ->withProperties([
                     'receipt_no' => $goodsReceipt->receipt_no,
                     'po_no' => $purchaseOrder?->po_no,
                     'total_cost' => $totalCost,
+                    'cost_changes_count' => count($costChangesSummary),
+                    'cost_changes' => $costChangesSummary,
                 ])
                 ->log("Penerimaan barang #{$goodsReceipt->receipt_no}" . ($purchaseOrder ? " dari PO #{$purchaseOrder->po_no}" : ''));
+
+            foreach ($costChanges as $change) {
+                $props = collect($change)->except('variant')->merge([
+                    'receipt_no' => $goodsReceipt->receipt_no,
+                    'po_no' => $purchaseOrder?->po_no,
+                ])->all();
+
+                $oldFormatted = number_format($change['old_cost'], 0, ',', '.');
+                $newFormatted = number_format($change['new_cost'], 0, ',', '.');
+
+                activity('inventory')
+                    ->causedBy($actor)
+                    ->performedOn($change['variant'])
+                    ->withProperties($props)
+                    ->log("Perubahan HPP {$change['name']} ({$change['sku']}): Rp {$oldFormatted} → Rp {$newFormatted} (GRN #{$goodsReceipt->receipt_no})");
+            }
 
             return $goodsReceipt->load(['supplier', 'purchaseOrder:id,po_no,status', 'items.variant.product', 'items.unit', 'user:id,name']);
         });

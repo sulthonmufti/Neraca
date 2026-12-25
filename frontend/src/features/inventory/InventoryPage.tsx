@@ -7,10 +7,13 @@ import {
   ArrowDownToLine,
   Boxes,
   ClipboardCheck,
+  ClipboardList,
   Loader2,
   PackagePlus,
   PackageX,
+  Pencil,
   Plus,
+  Power,
   Search,
   Trash2,
   Truck,
@@ -18,6 +21,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuthStore } from '../../stores/authStore';
+import { PurchaseOrderTab, type PurchaseOrderRow } from './PurchaseOrderTab';
 
 interface StockLevel {
   id: number;
@@ -47,6 +51,8 @@ interface Supplier {
   phone: string | null;
   email: string | null;
   address: string | null;
+  term_days?: number;
+  is_active?: boolean;
 }
 
 interface GoodsReceipt {
@@ -56,6 +62,7 @@ interface GoodsReceipt {
   note: string | null;
   received_at: string;
   total_cost?: number;
+  purchase_order?: { id: number; po_no: string; status: string } | null;
   supplier?: Supplier | null;
   user?: { id: number; name: string } | null;
   items: {
@@ -109,7 +116,7 @@ export function InventoryPage() {
   const queryClient = useQueryClient();
   const outletId = useAuthStore((s) => s.outletId);
 
-  const [activeTab, setActiveTab] = useState<'stocks' | 'receipts' | 'opnames' | 'suppliers'>(
+  const [activeTab, setActiveTab] = useState<'stocks' | 'po' | 'receipts' | 'opnames' | 'suppliers'>(
     'stocks'
   );
   const [search, setSearch] = useState('');
@@ -120,7 +127,13 @@ export function InventoryPage() {
   useEffect(() => {
     const tab = searchParams.get('tab');
     const f = searchParams.get('filter');
-    if (tab === 'stocks' || tab === 'receipts' || tab === 'opnames' || tab === 'suppliers') {
+    if (
+      tab === 'stocks' ||
+      tab === 'po' ||
+      tab === 'receipts' ||
+      tab === 'opnames' ||
+      tab === 'suppliers'
+    ) {
       setActiveTab(tab);
     }
     if (f === 'low' || f === 'empty' || f === 'all') {
@@ -141,13 +154,28 @@ export function InventoryPage() {
   const [supPhone, setSupPhone] = useState('');
   const [supAddress, setSupAddress] = useState('');
 
+  // Edit Supplier
+  const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
+  const [supEmail, setSupEmail] = useState('');
+  const [supTermDays, setSupTermDays] = useState('0');
+
+  // PO yang sedang diterima di Modal Barang Masuk
+  const [receivingPo, setReceivingPo] = useState<PurchaseOrderRow | null>(null);
+
   // Modal Goods Receipt (Barang Masuk)
   const [grModalOpen, setGrModalOpen] = useState(false);
   const [grSupplierId, setGrSupplierId] = useState('');
   const [grInvoiceNo, setGrInvoiceNo] = useState('');
   const [grNote, setGrNote] = useState('');
   const [grItems, setGrItems] = useState<
-    { variant_id: string; unit_id: string; qty: string; unit_cost: string }[]
+    {
+      purchase_order_item_id?: number;
+      max_qty?: number;
+      variant_id: string;
+      unit_id: string;
+      qty: string;
+      unit_cost: string;
+    }[]
   >([]);
 
   // Modal Stock Opname
@@ -262,28 +290,83 @@ export function InventoryPage() {
     },
   });
 
-  const createSupplierMutation = useMutation({
+  const resetSupplierForm = () => {
+    setEditingSupplier(null);
+    setSupCode('');
+    setSupName('');
+    setSupContact('');
+    setSupPhone('');
+    setSupEmail('');
+    setSupTermDays('0');
+    setSupAddress('');
+  };
+
+  const startEditSupplier = (sup: Supplier) => {
+    setErrorMsg(null);
+    setEditingSupplier(sup);
+    setSupCode(sup.code);
+    setSupName(sup.name);
+    setSupContact(sup.contact_person ?? '');
+    setSupPhone(sup.phone ?? '');
+    setSupEmail(sup.email ?? '');
+    setSupTermDays(String(sup.term_days ?? 0));
+    setSupAddress(sup.address ?? '');
+  };
+
+  const saveSupplierMutation = useMutation({
     mutationFn: async () => {
-      await api.post('/suppliers', {
+      const payload = {
         code: supCode.trim(),
         name: supName.trim(),
         contact_person: supContact.trim() || null,
         phone: supPhone.trim() || null,
+        email: supEmail.trim() || null,
         address: supAddress.trim() || null,
-      });
+        term_days: Number(supTermDays) || 0,
+      };
+      if (editingSupplier) {
+        await api.put(`/suppliers/${editingSupplier.id}`, payload);
+      } else {
+        await api.post('/suppliers', payload);
+      }
     },
     onSuccess: () => {
-      setSupCode('');
-      setSupName('');
-      setSupContact('');
-      setSupPhone('');
-      setSupAddress('');
+      resetSupplierForm();
       setErrorMsg(null);
       queryClient.invalidateQueries({ queryKey: ['suppliers'] });
     },
     onError: (err: any) => {
       const firstErr = Object.values(err.response?.data?.errors ?? {})[0] as string[] | undefined;
-      setErrorMsg(firstErr?.[0] || err.response?.data?.message || 'Gagal menambah supplier.');
+      setErrorMsg(firstErr?.[0] || err.response?.data?.message || 'Gagal menyimpan supplier.');
+    },
+  });
+
+  const toggleSupplierMutation = useMutation({
+    mutationFn: async (sup: Supplier) => {
+      // is_active undefined dianggap aktif
+      const isActive = sup.is_active !== false;
+      await api.put(`/suppliers/${sup.id}`, { is_active: !isActive });
+    },
+    onSuccess: () => {
+      setErrorMsg(null);
+      queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+    },
+    onError: (err: any) => {
+      setErrorMsg(err.response?.data?.message || 'Gagal mengubah status supplier.');
+    },
+  });
+
+  const deleteSupplierMutation = useMutation({
+    mutationFn: async (id: number) => {
+      await api.delete(`/suppliers/${id}`);
+    },
+    onSuccess: (_data, id) => {
+      if (editingSupplier?.id === id) resetSupplierForm();
+      setErrorMsg(null);
+      queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+    },
+    onError: (err: any) => {
+      setErrorMsg(err.response?.data?.message || 'Gagal menghapus supplier.');
     },
   });
 
@@ -292,9 +375,11 @@ export function InventoryPage() {
       await api.post('/inventory/goods-receipts', {
         outlet_id: outletId,
         supplier_id: grSupplierId ? Number(grSupplierId) : null,
+        purchase_order_id: receivingPo?.id ?? null,
         supplier_invoice_no: grInvoiceNo.trim() || null,
         note: grNote.trim() || null,
         items: grItems.map((i) => ({
+          purchase_order_item_id: i.purchase_order_item_id ?? null,
           variant_id: Number(i.variant_id),
           unit_id: Number(i.unit_id),
           qty: Number(i.qty),
@@ -304,11 +389,14 @@ export function InventoryPage() {
     },
     onSuccess: () => {
       setGrModalOpen(false);
+      setReceivingPo(null);
       setErrorMsg(null);
       queryClient.invalidateQueries({ queryKey: ['goods-receipts'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-stocks'] });
       queryClient.invalidateQueries({ queryKey: ['pos-catalog'] });
       queryClient.invalidateQueries({ queryKey: ['core-notifications'] });
+      queryClient.invalidateQueries({ queryKey: ['purchase-orders'] });
+      queryClient.invalidateQueries({ queryKey: ['catalog-products-for-inventory'] });
     },
     onError: (err: any) => {
       const firstErr = Object.values(err.response?.data?.errors ?? {})[0] as string[] | undefined;
@@ -344,6 +432,7 @@ export function InventoryPage() {
 
   // Helpers Modal Goods Receipt (mendukung pre-select dari tombol Restock)
   const openGrModal = (preselectedVariantId?: number) => {
+    setReceivingPo(null);
     setErrorMsg(null);
     setGrSupplierId(suppliers[0]?.id ? String(suppliers[0].id) : '');
     setGrInvoiceNo('');
@@ -377,6 +466,40 @@ export function InventoryPage() {
     );
     setGrModalOpen(true);
   };
+
+  const openGrFromPo = (po: PurchaseOrderRow) => {
+    setErrorMsg(null);
+    setReceivingPo(po);
+    setGrSupplierId(String(po.supplier_id));
+    setGrInvoiceNo('');
+    setGrNote(`Penerimaan dari ${po.po_no}`);
+    const remainingItems = po.items
+      .map((it) => {
+        const remaining = Math.max(0, Number(it.qty_ordered) - Number(it.qty_received));
+        return { it, remaining };
+      })
+      .filter(({ remaining }) => remaining > 0.0001)
+      .map(({ it, remaining }) => ({
+        purchase_order_item_id: it.id,
+        max_qty: remaining,
+        variant_id: String(it.variant_id),
+        unit_id: String(it.unit_id),
+        qty: String(remaining),
+        unit_cost: String(it.unit_cost),
+      }));
+    setGrItems(remainingItems);
+    setGrModalOpen(true);
+  };
+
+  const closeGrModal = () => {
+    setGrModalOpen(false);
+    setReceivingPo(null);
+  };
+
+  const grEstimatedTotal = grItems.reduce(
+    (sum, r) => sum + (Number(r.qty) || 0) * (Number(r.unit_cost) || 0),
+    0
+  );
 
   const handleGrVariantChange = (idx: number, variantId: string) => {
     const found = allVariants.find((v) => String(v.id) === variantId);
@@ -424,6 +547,16 @@ export function InventoryPage() {
           >
             <Boxes className="w-3.5 h-3.5" />
             Stok ({stocks.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('po')}
+            className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+              activeTab === 'po' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
+            }`}
+          >
+            <ClipboardList className="w-3.5 h-3.5" />
+            Purchase Order
           </button>
           <button
             type="button"
@@ -588,6 +721,7 @@ export function InventoryPage() {
                     <th className="py-3 px-3">SKU</th>
                     <th className="py-3 px-3 text-right">Stok Saat Ini</th>
                     <th className="py-3 px-3 text-right">Batas Min (Reorder)</th>
+                    <th className="py-3 px-3 text-right">Harga Modal (HPP)</th>
                     <th className="py-3 px-3 text-center">Status</th>
                     <th className="py-3 px-3 text-right">Aksi</th>
                   </tr>
@@ -611,6 +745,9 @@ export function InventoryPage() {
                         <td className="py-3.5 px-3 text-right font-bold text-[#1c1c1e]">{qty}</td>
                         <td className="py-3.5 px-3 text-right text-slate-500">
                           {Number(s.reorder_point)}
+                        </td>
+                        <td className="py-3.5 px-3 text-right text-slate-600 whitespace-nowrap">
+                          {formatRp(Number(s.variant?.cost_price ?? 0))}
                         </td>
                         <td className="py-3.5 px-3 text-center">
                           {isEmpty ? (
@@ -660,6 +797,16 @@ export function InventoryPage() {
         </div>
       )}
 
+      {/* TAB PO: PURCHASE ORDER */}
+      {activeTab === 'po' && (
+        <PurchaseOrderTab
+          outletId={outletId}
+          suppliers={suppliers}
+          allVariants={allVariants}
+          onReceiveFromPo={openGrFromPo}
+        />
+      )}
+
       {/* TAB 2: BARANG MASUK (GOODS RECEIPTS) */}
       {activeTab === 'receipts' && (
         <div className="space-y-4">
@@ -706,6 +853,11 @@ export function InventoryPage() {
                           <div className="font-semibold text-[#1c1c1e]">
                             {r.supplier?.name ?? 'Tanpa Supplier'}
                           </div>
+                          {r.purchase_order && (
+                            <span className="mt-1 inline-block px-2 py-0.5 rounded-full bg-[#7c6fd6]/10 text-[#7c6fd6] text-[10px] font-mono font-semibold">
+                              {r.purchase_order.po_no}
+                            </span>
+                          )}
                           <div className="text-xs text-slate-400">
                             Faktur: {r.supplier_invoice_no || r.receipt_no || `#GR-${r.id}`}
                           </div>
@@ -856,11 +1008,13 @@ export function InventoryPage() {
       {activeTab === 'suppliers' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <div className="lg:col-span-4 bg-white rounded-[24px] p-5 shadow-[0_4px_24px_rgba(20,20,40,0.03)] h-fit">
-            <h2 className="text-base font-semibold text-[#1c1c1e] mb-4">Tambah Supplier</h2>
+            <h2 className="text-base font-semibold text-[#1c1c1e] mb-4">
+              {editingSupplier ? `Edit Supplier — ${editingSupplier.code}` : 'Tambah Supplier'}
+            </h2>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                createSupplierMutation.mutate();
+                saveSupplierMutation.mutate();
               }}
               className="space-y-3"
             >
@@ -894,6 +1048,26 @@ export function InventoryPage() {
                 placeholder="No. Telepon"
                 className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] text-sm focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
               />
+              <input
+                type="email"
+                value={supEmail}
+                onChange={(e) => setSupEmail(e.target.value)}
+                placeholder="Email"
+                className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] text-sm focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
+              />
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">
+                  Tempo Pembayaran (Hari)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={supTermDays}
+                  onChange={(e) => setSupTermDays(e.target.value)}
+                  placeholder="0 = tunai"
+                  className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] text-sm focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
+                />
+              </div>
               <textarea
                 rows={2}
                 value={supAddress}
@@ -903,11 +1077,24 @@ export function InventoryPage() {
               />
               <button
                 type="submit"
-                disabled={createSupplierMutation.isPending}
+                disabled={saveSupplierMutation.isPending}
                 className="w-full h-11 rounded-xl bg-[#1c1c1e] hover:bg-black text-white text-sm font-medium cursor-pointer"
               >
-                {createSupplierMutation.isPending ? 'Menyimpan...' : 'Simpan Supplier'}
+                {saveSupplierMutation.isPending
+                  ? 'Menyimpan...'
+                  : editingSupplier
+                  ? 'Perbarui Supplier'
+                  : 'Simpan Supplier'}
               </button>
+              {editingSupplier && (
+                <button
+                  type="button"
+                  onClick={resetSupplierForm}
+                  className="w-full h-11 rounded-xl bg-[#F5F6FA] hover:bg-slate-200 text-[#1c1c1e] text-sm font-medium cursor-pointer"
+                >
+                  Batal Edit
+                </button>
+              )}
             </form>
           </div>
 
@@ -919,24 +1106,72 @@ export function InventoryPage() {
               <div className="py-8 text-center text-slate-400 text-sm">Belum ada supplier.</div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {suppliers.map((sup) => (
-                  <div key={sup.id} className="py-3.5 flex items-start justify-between gap-4">
-                    <div>
-                      <div className="font-semibold text-sm text-[#1c1c1e]">
-                        {sup.name}{' '}
-                        <span className="ml-1.5 px-2 py-0.5 rounded bg-[#F5F6FA] text-[11px] font-mono text-slate-500">
-                          {sup.code}
-                        </span>
+                {suppliers.map((sup) => {
+                  const active = sup.is_active !== false;
+                  return (
+                    <div key={sup.id} className="py-3.5 flex items-start justify-between gap-4">
+                      <div className={active ? '' : 'opacity-60'}>
+                        <div className="font-semibold text-sm text-[#1c1c1e]">
+                          {sup.name}{' '}
+                          <span className="ml-1.5 px-2 py-0.5 rounded bg-[#F5F6FA] text-[11px] font-mono text-slate-500">
+                            {sup.code}
+                          </span>
+                          {!active && (
+                            <span className="ml-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-[10px] font-medium text-slate-500">
+                              Nonaktif
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-400 mt-0.5">
+                          {sup.contact_person || '-'} · {sup.phone || '-'}
+                          {sup.email ? ` · ${sup.email}` : ''}
+                        </div>
+                        <div className="text-xs text-slate-400 mt-0.5">
+                          Tempo: {Number(sup.term_days ?? 0) > 0 ? `${sup.term_days} hari` : 'Tunai'}
+                        </div>
+                        {sup.address && (
+                          <div className="text-xs text-slate-400 mt-0.5">{sup.address}</div>
+                        )}
                       </div>
-                      <div className="text-xs text-slate-400 mt-0.5">
-                        {sup.contact_person || '-'} · {sup.phone || '-'}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => startEditSupplier(sup)}
+                          className="w-8 h-8 rounded-xl bg-[#F5F6FA] hover:bg-slate-200 text-[#1c1c1e] flex items-center justify-center cursor-pointer"
+                          title="Edit supplier"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={toggleSupplierMutation.isPending}
+                          onClick={() => toggleSupplierMutation.mutate(sup)}
+                          className={`w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer ${
+                            active
+                              ? 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100'
+                              : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                          }`}
+                          title={active ? 'Nonaktifkan supplier' : 'Aktifkan supplier'}
+                        >
+                          <Power className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deleteSupplierMutation.isPending}
+                          onClick={() => {
+                            if (window.confirm(`Hapus supplier "${sup.name}"?`)) {
+                              deleteSupplierMutation.mutate(sup.id);
+                            }
+                          }}
+                          className="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center cursor-pointer"
+                          title="Hapus supplier"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                      {sup.address && (
-                        <div className="text-xs text-slate-400 mt-0.5">{sup.address}</div>
-                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -984,10 +1219,12 @@ export function InventoryPage() {
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-[28px] w-full max-w-2xl p-6 shadow-xl my-8">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold text-[#1c1c1e]">Catat Barang Masuk</h3>
+              <h3 className="text-lg font-semibold text-[#1c1c1e]">
+                {receivingPo ? `Terima Barang — ${receivingPo.po_no}` : 'Catat Barang Masuk'}
+              </h3>
               <button
                 type="button"
-                onClick={() => setGrModalOpen(false)}
+                onClick={closeGrModal}
                 className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1007,7 +1244,8 @@ export function InventoryPage() {
                   <select
                     value={grSupplierId}
                     onChange={(e) => setGrSupplierId(e.target.value)}
-                    className="w-full h-11 px-3 rounded-xl bg-[#F5F6FA] text-sm"
+                    disabled={!!receivingPo}
+                    className="w-full h-11 px-3 rounded-xl bg-[#F5F6FA] text-sm disabled:opacity-60"
                   >
                     <option value="">Tanpa Supplier</option>
                     {suppliers.map((s) => (
@@ -1036,6 +1274,7 @@ export function InventoryPage() {
                   <span className="text-xs font-semibold text-[#1c1c1e]">Daftar Barang</span>
                   <button
                     type="button"
+                    disabled={!!receivingPo}
                     onClick={() => {
                       const first = allVariants[0];
                       if (!first) return;
@@ -1049,7 +1288,7 @@ export function InventoryPage() {
                         },
                       ]);
                     }}
-                    className="text-xs font-medium text-[#7c6fd6] hover:underline cursor-pointer"
+                    className="text-xs font-medium text-[#7c6fd6] hover:underline cursor-pointer disabled:hidden"
                   >
                     + Tambah Baris
                   </button>
@@ -1071,7 +1310,8 @@ export function InventoryPage() {
                     <select
                       value={row.variant_id}
                       onChange={(e) => handleGrVariantChange(idx, e.target.value)}
-                      className="col-span-6 h-10 px-2.5 rounded-xl bg-white text-xs"
+                      disabled={!!receivingPo || row.purchase_order_item_id !== undefined}
+                      className="col-span-6 h-10 px-2.5 rounded-xl bg-white text-xs disabled:opacity-60"
                     >
                       {allVariants.map((v) => (
                         <option key={v.id} value={v.id}>
@@ -1082,14 +1322,20 @@ export function InventoryPage() {
                     <input
                       type="number"
                       min={0.001}
+                      max={row.max_qty}
                       step="any"
                       required
                       value={row.qty}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        let val = e.target.value;
+                        if (row.max_qty !== undefined && Number(val) > row.max_qty) {
+                          val = String(row.max_qty);
+                        }
                         setGrItems((prev) =>
-                          prev.map((r, i) => (i === idx ? { ...r, qty: e.target.value } : r))
-                        )
-                      }
+                          prev.map((r, i) => (i === idx ? { ...r, qty: val } : r))
+                        );
+                      }}
+                      title={row.max_qty !== undefined ? `Maksimal ${row.max_qty} (sisa PO)` : undefined}
                       placeholder="Qty"
                       className="col-span-2 h-10 px-2.5 rounded-xl bg-white text-xs"
                     />
@@ -1126,10 +1372,17 @@ export function InventoryPage() {
                 className="w-full h-11 px-4 rounded-xl bg-[#F5F6FA] text-sm"
               />
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <div>
+                  <div className="text-[11px] text-slate-400">Estimasi Total Nilai Penerimaan</div>
+                  <div className="text-base font-bold text-[#7c6fd6]">
+                    {formatRp(grEstimatedTotal)}
+                  </div>
+                </div>
+                <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setGrModalOpen(false)}
+                  onClick={closeGrModal}
                   className="px-5 h-11 rounded-xl bg-[#F5F6FA] text-sm font-medium cursor-pointer"
                 >
                   Batal
@@ -1141,6 +1394,7 @@ export function InventoryPage() {
                 >
                   {createGrMutation.isPending ? 'Memproses...' : 'Simpan Barang Masuk'}
                 </button>
+                </div>
               </div>
             </form>
           </div>

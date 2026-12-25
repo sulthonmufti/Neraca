@@ -216,4 +216,98 @@ class PurchaseOrderAndReceivingTest extends TestCase
 
         $this->deleteJson('/api/v1/suppliers/' . $supUnused->json('data.id'))->assertOk();
     }
+    public function test_activity_logs_record_supplier_changes_and_hpp_updates(): void
+    {
+        Sanctum::actingAs($this->admin);
+
+        // 1. Tambah Supplier -> tercatat di activity_log
+        $supRes = $this->postJson('/api/v1/suppliers', [
+            'code' => 'SUP-LOG-01',
+            'name' => 'Supplier Audit',
+            'term_days' => 7,
+        ])->assertCreated();
+        $supId = (int) $supRes->json('data.id');
+
+        $this->assertDatabaseHas('activity_log', [
+            'log_name' => 'inventory',
+            'description' => 'Menambahkan supplier Supplier Audit (SUP-LOG-01)',
+        ]);
+
+        // 2. Edit Supplier -> mencatat nilai lama & baru
+        $this->putJson("/api/v1/suppliers/{$supId}", [
+            'name' => 'Supplier Audit Baru',
+            'term_days' => 21,
+        ])->assertOk();
+
+        $updateLog = DB::table('activity_log')
+            ->where('log_name', 'inventory')
+            ->where('subject_id', $supId)
+            ->where('description', 'like', 'Memperbarui supplier%')
+            ->orderByDesc('id')
+            ->first();
+
+        $this->assertNotNull($updateLog);
+        $updateProps = json_decode($updateLog->properties, true);
+        $this->assertEquals(7, $updateProps['changes']['term_days']['old']);
+        $this->assertEquals(21, $updateProps['changes']['term_days']['new']);
+
+        // 3. Hapus Supplier yang belum dipakai -> tercatat di activity_log
+        $this->deleteJson("/api/v1/suppliers/{$supId}")->assertOk();
+
+        $this->assertDatabaseHas('activity_log', [
+            'log_name' => 'inventory',
+            'description' => 'Menghapus supplier Supplier Audit Baru (SUP-LOG-01)',
+        ]);
+
+        // 4. Penerimaan barang yang mengubah HPP: (10*10.000 + 10*14.000) / 20 = 12.000
+        $this->postJson('/api/v1/inventory/goods-receipts', [
+            'outlet_id' => $this->outlet->id,
+            'items' => [
+                [
+                    'variant_id' => $this->variant->id,
+                    'unit_id' => $this->variant->base_unit_id,
+                    'qty' => 10,
+                    'unit_cost' => 14000,
+                ],
+            ],
+        ])->assertCreated();
+
+        $hppLog = DB::table('activity_log')
+            ->where('log_name', 'inventory')
+            ->where('subject_id', $this->variant->id)
+            ->where('description', 'like', 'Perubahan HPP%')
+            ->orderByDesc('id')
+            ->first();
+
+        $this->assertNotNull($hppLog);
+        $hppProps = json_decode($hppLog->properties, true);
+        $this->assertEquals(10000, $hppProps['old_cost']);
+        $this->assertEquals(14000, $hppProps['incoming_base_unit_cost']);
+        $this->assertEquals(12000, $hppProps['new_cost']);
+
+        $hppLogCountBefore = DB::table('activity_log')
+            ->where('log_name', 'inventory')
+            ->where('description', 'like', 'Perubahan HPP%')
+            ->count();
+
+        // 5. Terima barang dengan harga sama persis (12.000) -> tidak menambah log perubahan HPP
+        $this->postJson('/api/v1/inventory/goods-receipts', [
+            'outlet_id' => $this->outlet->id,
+            'items' => [
+                [
+                    'variant_id' => $this->variant->id,
+                    'unit_id' => $this->variant->base_unit_id,
+                    'qty' => 5,
+                    'unit_cost' => 12000,
+                ],
+            ],
+        ])->assertCreated();
+
+        $hppLogCountAfter = DB::table('activity_log')
+            ->where('log_name', 'inventory')
+            ->where('description', 'like', 'Perubahan HPP%')
+            ->count();
+
+        $this->assertEquals($hppLogCountBefore, $hppLogCountAfter);
+    }
 }

@@ -82,15 +82,64 @@ const formatRp = (n: number) =>
     maximumFractionDigits: 0,
   }).format(n);
 
+const AUDIT_FIELD_LABELS: Record<string, string> = {
+  code: 'Kode',
+  name: 'Nama',
+  contact_person: 'PIC',
+  phone: 'Telepon',
+  email: 'Email',
+  address: 'Alamat',
+  term_days: 'Tempo',
+  is_active: 'Status',
+};
+
+const formatAuditFieldValue = (field: string, value: any): string => {
+  if (field === 'is_active') return value ? 'Aktif' : 'Nonaktif';
+  if (field === 'term_days') return `${Number(value ?? 0)} hari`;
+  if (value === null || value === undefined || value === '') return '-';
+  return String(value);
+};
+
 const renderAuditDetails = (props: Record<string, any> | undefined): string[] => {
   if (!props || typeof props !== 'object') return [];
   const parts: string[] = [];
 
+  if (props.po_no) {
+    parts.push(`PO: ${props.po_no}`);
+  }
+  if (props.receipt_no) {
+    parts.push(`GRN: ${props.receipt_no}`);
+  }
+  if (props.supplier) {
+    parts.push(`Supplier: ${props.supplier}`);
+  }
+  if (props.status) {
+    parts.push(`Status: ${props.status}`);
+  }
+  if (props.total_cost !== undefined) {
+    parts.push(`Total: ${formatRp(Number(props.total_cost))}`);
+  }
   if (props.grand_total !== undefined) {
     parts.push(`Total: ${formatRp(Number(props.grand_total))}`);
   }
   if (props.refund_total !== undefined) {
     parts.push(`Refund: ${formatRp(Number(props.refund_total))}`);
+  }
+  if (props.old_cost !== undefined && props.new_cost !== undefined) {
+    const pct =
+      props.diff_percent !== null && props.diff_percent !== undefined
+        ? ` (${Number(props.diff) > 0 ? '+' : ''}${props.diff_percent}%)`
+        : '';
+    parts.push(`HPP: ${formatRp(Number(props.old_cost))} → ${formatRp(Number(props.new_cost))}${pct}`);
+  }
+  if (props.incoming_base_unit_cost !== undefined) {
+    parts.push(`Harga Beli Masuk: ${formatRp(Number(props.incoming_base_unit_cost))}`);
+  }
+  if (Number(props.cost_changes_count ?? 0) > 0) {
+    parts.push(`${props.cost_changes_count} item berubah HPP`);
+  }
+  if (props.term_days !== undefined && !props.changes) {
+    parts.push(`Tempo: ${Number(props.term_days)} hari`);
   }
   if (props.void_reason) {
     parts.push(`Alasan: ${props.void_reason}`);
@@ -102,17 +151,25 @@ const renderAuditDetails = (props: Record<string, any> | undefined): string[] =>
     parts.push(`Disetujui oleh: ${props.approver_name}`);
   }
   if (props.changes && typeof props.changes === 'object') {
-    Object.values(props.changes).forEach((v) => parts.push(String(v)));
+    Object.entries(props.changes).forEach(([field, val]) => {
+      if (val && typeof val === 'object' && ('old' in val || 'new' in val)) {
+        const label = AUDIT_FIELD_LABELS[field] ?? field;
+        const oldText = formatAuditFieldValue(field, (val as any).old);
+        const newText = formatAuditFieldValue(field, (val as any).new);
+        parts.push(`${label}: ${oldText} → ${newText}`);
+      } else {
+        parts.push(String(val));
+      }
+    });
   }
   if (props.attributes && typeof props.attributes === 'object') {
     const oldVals = props.old ?? {};
     Object.entries(props.attributes).forEach(([field, newVal]) => {
-      const label = field === 'is_active' ? 'Status' : field === 'name' ? 'Nama' : field;
-      const fmt = (v: any) => (field === 'is_active' ? (v ? 'Aktif' : 'Nonaktif') : String(v ?? '-'));
+      const label = AUDIT_FIELD_LABELS[field] ?? field;
       if (field in oldVals) {
-        parts.push(`${label}: ${fmt(oldVals[field])} → ${fmt(newVal)}`);
+        parts.push(`${label}: ${formatAuditFieldValue(field, oldVals[field])} → ${formatAuditFieldValue(field, newVal)}`);
       } else {
-        parts.push(`${label}: ${fmt(newVal)}`);
+        parts.push(`${label}: ${formatAuditFieldValue(field, newVal)}`);
       }
     });
   }
@@ -246,6 +303,7 @@ export function SettingsPage() {
   });
 
   const [auditSearch, setAuditSearch] = useState('');
+  const [auditLogName, setAuditLogName] = useState('');
 
   const { data: auditLogs = [], isLoading: loadingAudit } = useQuery<
     {
@@ -257,11 +315,14 @@ export function SettingsPage() {
       created_at: string;
     }[]
   >({
-    queryKey: ['core-audit-logs', auditSearch],
+    queryKey: ['core-audit-logs', auditSearch, auditLogName],
     enabled: activeTab === 'audit',
     queryFn: async () => {
       const res = await api.get('/core/audit-logs', {
-        params: { search: auditSearch.trim() || undefined },
+        params: {
+          search: auditSearch.trim() || undefined,
+          log_name: auditLogName || undefined,
+        },
       });
       return res.data?.data ?? [];
     },
@@ -1251,16 +1312,30 @@ export function SettingsPage() {
             <div>
               <h2 className="text-base font-semibold text-[#1c1c1e]">Audit Log Aktivitas</h2>
               <p className="text-xs text-slate-400">
-                Riwayat 100 aktivitas sensitif terbaru (void, retur, perubahan pengguna).
+                Riwayat 100 aktivitas terbaru (penjualan, inventori/PO/HPP/supplier, member, katalog, pengguna).
               </p>
             </div>
-            <input
-              type="text"
-              value={auditSearch}
-              onChange={(e) => setAuditSearch(e.target.value)}
-              placeholder="Cari aktivitas..."
-              className="w-full sm:w-64 h-10 px-4 rounded-xl bg-[#F5F6FA] text-xs focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
-            />
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <select
+                value={auditLogName}
+                onChange={(e) => setAuditLogName(e.target.value)}
+                className="h-10 px-3 rounded-xl bg-[#F5F6FA] text-xs font-medium text-[#1c1c1e] focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
+              >
+                <option value="">Semua Modul</option>
+                <option value="inventory">Inventori (PO, GRN, HPP, Supplier)</option>
+                <option value="sales">Penjualan</option>
+                <option value="member">Member</option>
+                <option value="catalog">Katalog</option>
+                <option value="users">Pengguna</option>
+              </select>
+              <input
+                type="text"
+                value={auditSearch}
+                onChange={(e) => setAuditSearch(e.target.value)}
+                placeholder="Cari aktivitas..."
+                className="w-full sm:w-64 h-10 px-4 rounded-xl bg-[#F5F6FA] text-xs focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
+              />
+            </div>
           </div>
 
           <div className="overflow-x-auto">
