@@ -66,6 +66,17 @@ class SupplierController extends Controller
             'is_active' => true,
         ]);
 
+        activity('inventory')
+            ->causedBy($request->user())
+            ->performedOn($supplier)
+            ->withProperties([
+                'code' => $supplier->code,
+                'name' => $supplier->name,
+                'term_days' => (int) $supplier->term_days,
+                'is_active' => (bool) $supplier->is_active,
+            ])
+            ->log("Menambahkan supplier {$supplier->name} ({$supplier->code})");
+
         return response()->json([
             'success' => true,
             'message' => 'Supplier berhasil ditambahkan',
@@ -110,7 +121,37 @@ class SupplierController extends Controller
             $data['term_days'] = 0;
         }
 
+        $trackedFields = ['code', 'name', 'contact_person', 'phone', 'email', 'address', 'term_days', 'is_active'];
+        $before = $supplier->only($trackedFields);
+
         $supplier->update($data);
+        $changedKeys = array_values(array_intersect(array_keys($supplier->getChanges()), $trackedFields));
+
+        if (!empty($changedKeys)) {
+            $supplier->refresh();
+            $changes = [];
+            foreach ($changedKeys as $field) {
+                $changes[$field] = [
+                    'old' => $before[$field] ?? null,
+                    'new' => $supplier->{$field} ?? null,
+                ];
+            }
+
+            $isStatusOnly = $changedKeys === ['is_active'];
+            $actionLabel = $isStatusOnly
+                ? ($supplier->is_active ? 'Mengaktifkan' : 'Menonaktifkan')
+                : 'Memperbarui';
+
+            activity('inventory')
+                ->causedBy($request->user())
+                ->performedOn($supplier)
+                ->withProperties([
+                    'code' => $supplier->code,
+                    'name' => $supplier->name,
+                    'changes' => $changes,
+                ])
+                ->log("{$actionLabel} supplier {$supplier->name} ({$supplier->code})");
+        }
 
         return response()->json([
             'success' => true,
@@ -139,7 +180,19 @@ class SupplierController extends Controller
             ], 422);
         }
 
+        $snapshot = [
+            'code' => $supplier->code,
+            'name' => $supplier->name,
+            'term_days' => (int) $supplier->term_days,
+        ];
+
         $supplier->delete();
+
+        activity('inventory')
+            ->causedBy($request->user())
+            ->performedOn($supplier)
+            ->withProperties($snapshot)
+            ->log("Menghapus supplier {$snapshot['name']} ({$snapshot['code']})");
 
         return response()->json([
             'success' => true,
