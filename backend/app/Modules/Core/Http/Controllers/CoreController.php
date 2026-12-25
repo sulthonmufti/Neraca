@@ -656,6 +656,106 @@ class CoreController extends Controller
                     'created_at' => $op->opname_at,
                 ];
             }
+
+            // 1d. Purchase Order Terlambat (expected_date < hari ini pada status ordered/partial)
+            $today = $now->toDateString();
+            $overduePos = DB::table('purchase_orders')
+                ->leftJoin('suppliers', 'suppliers.id', '=', 'purchase_orders.supplier_id')
+                ->where('purchase_orders.tenant_id', $tenantId)
+                ->where('purchase_orders.outlet_id', $outlet->id)
+                ->whereIn('purchase_orders.status', ['ordered', 'partial'])
+                ->whereNotNull('purchase_orders.expected_date')
+                ->whereDate('purchase_orders.expected_date', '<', $today)
+                ->orderBy('purchase_orders.expected_date')
+                ->limit(10)
+                ->get([
+                    'purchase_orders.id',
+                    'purchase_orders.po_no',
+                    'purchase_orders.status',
+                    'purchase_orders.expected_date',
+                    'purchase_orders.total_cost',
+                    'suppliers.name as supplier_name',
+                ]);
+
+            foreach ($overduePos as $po) {
+                $expected = Carbon::parse($po->expected_date, 'Asia/Jakarta')->startOfDay();
+                $daysLate = max(1, (int) $expected->diffInDays($now->copy()->startOfDay()));
+                $nominal = 'Rp ' . number_format((int) $po->total_cost, 0, ',', '.');
+                $statusLabel = $po->status === 'partial' ? 'Terima Sebagian' : 'Dipesan';
+
+                $notifications[] = [
+                    'id' => "po_overdue:{$po->id}:{$today}",
+                    'type' => 'po_overdue',
+                    'severity' => 'danger',
+                    'title' => "PO Terlambat: {$po->po_no}",
+                    'message' => ($po->supplier_name ?: 'Supplier')
+                        . " · Terlambat {$daysLate} hari (est. tiba {$po->expected_date}, status: {$statusLabel}, {$nominal}).",
+                    'action_url' => '/inventory?tab=po',
+                    'created_at' => $expected->toIso8601String(),
+                ];
+            }
+
+            // 1e. Purchase Order Draft Menunggu Dikirim
+            $draftPoSummary = DB::table('purchase_orders')
+                ->where('tenant_id', $tenantId)
+                ->where('outlet_id', $outlet->id)
+                ->where('status', 'draft')
+                ->selectRaw('COUNT(id) as total_draft, MAX(id) as latest_id, MAX(created_at) as latest_at')
+                ->first();
+
+            $draftPoCount = (int) ($draftPoSummary->total_draft ?? 0);
+            if ($draftPoCount > 0) {
+                $notifications[] = [
+                    'id' => "po_draft:{$draftPoCount}:{$draftPoSummary->latest_id}",
+                    'type' => 'po_draft',
+                    'severity' => 'info',
+                    'title' => "{$draftPoCount} Draft PO Menunggu Dikirim",
+                    'message' => 'Ada Purchase Order berstatus draft yang belum dikirim ke supplier.',
+                    'action_url' => '/inventory?tab=po',
+                    'created_at' => $draftPoSummary->latest_at ?? $now->toIso8601String(),
+                ];
+            }
+
+            // 1f. Perubahan Harga Modal / HPP (7 Hari Terakhir)
+            $invTenantUserIds = User::withTrashed()
+                ->where('tenant_id', $tenantId)
+                ->pluck('id');
+
+            $recentHppLogs = Activity::query()
+                ->with('causer:id,name')
+                ->where('log_name', 'inventory')
+                ->whereIn('causer_id', $invTenantUserIds)
+                ->where('description', 'like', 'Perubahan HPP%')
+                ->where('created_at', '>=', $since7d)
+                ->orderByDesc('created_at')
+                ->limit(6)
+                ->get();
+
+            foreach ($recentHppLogs as $log) {
+                $props = $log->properties ? $log->properties->toArray() : [];
+                $oldCost = (int) ($props['old_cost'] ?? 0);
+                $newCost = (int) ($props['new_cost'] ?? 0);
+                $diff = (int) ($props['diff'] ?? ($newCost - $oldCost));
+                $isIncrease = $diff > 0;
+                $pctText = isset($props['diff_percent']) && $props['diff_percent'] !== null
+                    ? ' (' . ($diff > 0 ? '+' : '') . $props['diff_percent'] . '%)'
+                    : '';
+                $oldFmt = 'Rp ' . number_format($oldCost, 0, ',', '.');
+                $newFmt = 'Rp ' . number_format($newCost, 0, ',', '.');
+                $grnRef = $props['receipt_no'] ?? '-';
+                $itemName = $props['name'] ?? ($props['sku'] ?? 'Produk');
+
+                $notifications[] = [
+                    'id' => "hpp_change:{$log->id}",
+                    'type' => 'hpp_change',
+                    'severity' => $isIncrease ? 'warning' : 'info',
+                    'title' => ($isIncrease ? 'HPP Naik: ' : 'HPP Turun: ') . $itemName,
+                    'message' => "{$oldFmt} → {$newFmt}{$pctText} · GRN #{$grnRef}"
+                        . ($log->causer?->name ? " oleh {$log->causer->name}" : ''),
+                    'action_url' => '/inventory?tab=stocks',
+                    'created_at' => $log->created_at?->toIso8601String() ?? $now->toIso8601String(),
+                ];
+            }
         }
 
         // 2. Laporan & Pengawasan: Void, Retur, Selisih Shift, & Kas Manual (report.view)
@@ -879,7 +979,7 @@ class CoreController extends Controller
 
         return response()->json([
             'success' => true,
-            'data' => array_slice($notifications, 0, 40),
+            'data' => array_slice($notifications, 0, 50),
         ]);
     }
 }

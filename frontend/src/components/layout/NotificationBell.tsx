@@ -10,19 +10,33 @@ import {
   Check,
   CheckCheck,
   ClipboardCheck,
+  ClipboardList,
   Clock,
   Loader2,
   PackageX,
   PauseCircle,
   RotateCcw,
   FileSpreadsheet,
+  TrendingDown,
+  TrendingUp,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuthStore } from '../../stores/authStore';
 
 interface NotificationItem {
   id: string;
-  type: 'stock_empty' | 'stock_low' | 'sale_void' | 'sale_return' | 'shift_diff' | 'shift_open' | 'hold_pending' | string;
+  type:
+    | 'stock_empty'
+    | 'stock_low'
+    | 'sale_void'
+    | 'sale_return'
+    | 'shift_diff'
+    | 'shift_open'
+    | 'hold_pending'
+    | 'po_overdue'
+    | 'po_draft'
+    | 'hpp_change'
+    | string;
   severity: 'danger' | 'warning' | 'info';
   title: string;
   message: string;
@@ -41,7 +55,7 @@ const formatRelativeTime = (iso: string) => {
   return `${days} hari lalu`;
 };
 
-const renderNotifIcon = (type: string) => {
+const renderNotifIcon = (type: string, severity?: string) => {
   switch (type) {
     case 'stock_empty':
       return (
@@ -102,6 +116,28 @@ const renderNotifIcon = (type: string) => {
       return (
         <div className="w-8 h-8 rounded-xl bg-[#7c6fd6]/15 text-[#7c6fd6] flex items-center justify-center shrink-0">
           <FileSpreadsheet className="w-4 h-4" />
+        </div>
+      );
+    case 'po_overdue':
+      return (
+        <div className="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+          <Clock className="w-4 h-4" />
+        </div>
+      );
+    case 'po_draft':
+      return (
+        <div className="w-8 h-8 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center shrink-0">
+          <ClipboardList className="w-4 h-4" />
+        </div>
+      );
+    case 'hpp_change':
+      return severity === 'warning' ? (
+        <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+          <TrendingUp className="w-4 h-4" />
+        </div>
+      ) : (
+        <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+          <TrendingDown className="w-4 h-4" />
         </div>
       );
     default:
@@ -298,7 +334,7 @@ export function NotificationBell() {
                         : 'bg-[#f6f4ff] hover:bg-[#eeebff]'
                     }`}
                   >
-                    {renderNotifIcon(item.type)}
+                    {renderNotifIcon(item.type, item.severity)}
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">
