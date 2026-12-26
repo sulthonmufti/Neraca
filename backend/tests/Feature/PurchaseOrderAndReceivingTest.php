@@ -216,6 +216,7 @@ class PurchaseOrderAndReceivingTest extends TestCase
 
         $this->deleteJson('/api/v1/suppliers/' . $supUnused->json('data.id'))->assertOk();
     }
+
     public function test_activity_logs_record_supplier_changes_and_hpp_updates(): void
     {
         Sanctum::actingAs($this->admin);
@@ -309,5 +310,97 @@ class PurchaseOrderAndReceivingTest extends TestCase
             ->count();
 
         $this->assertEquals($hppLogCountBefore, $hppLogCountAfter);
+    }
+
+    public function test_notifications_show_overdue_po_draft_po_and_hpp_changes_for_admin_only(): void
+    {
+        Sanctum::actingAs($this->admin);
+
+        $supRes = $this->postJson('/api/v1/suppliers', [
+            'code' => 'SUP-NOTIF',
+            'name' => 'Supplier Notif',
+            'term_days' => 14,
+        ])->assertCreated();
+        $supId = (int) $supRes->json('data.id');
+
+        // 1. PO overdue (status ordered, expected_date 2 hari lalu)
+        $overdueRes = $this->postJson('/api/v1/inventory/purchase-orders', [
+            'outlet_id' => $this->outlet->id,
+            'supplier_id' => $supId,
+            'status' => 'ordered',
+            'order_date' => now('Asia/Jakarta')->subDays(5)->toDateString(),
+            'expected_date' => now('Asia/Jakarta')->subDays(2)->toDateString(),
+            'items' => [
+                [
+                    'variant_id' => $this->variant->id,
+                    'unit_id' => $this->variant->base_unit_id,
+                    'qty_ordered' => 6,
+                    'unit_cost' => 15000,
+                ],
+            ],
+        ])->assertCreated();
+        $overduePoNo = $overdueRes->json('data.po_no');
+
+        // 2. PO draft (menunggu dikirim; tidak boleh masuk po_overdue)
+        $this->postJson('/api/v1/inventory/purchase-orders', [
+            'outlet_id' => $this->outlet->id,
+            'supplier_id' => $supId,
+            'status' => 'draft',
+            'expected_date' => now('Asia/Jakarta')->subDay()->toDateString(),
+            'items' => [
+                [
+                    'variant_id' => $this->variant->id,
+                    'unit_id' => $this->variant->base_unit_id,
+                    'qty_ordered' => 3,
+                    'unit_cost' => 12000,
+                ],
+            ],
+        ])->assertCreated();
+
+        // 3. Penerimaan barang yang menaikkan HPP: (10*10.000 + 10*14.000) / 20 = 12.000
+        $this->postJson('/api/v1/inventory/goods-receipts', [
+            'outlet_id' => $this->outlet->id,
+            'supplier_id' => $supId,
+            'items' => [
+                [
+                    'variant_id' => $this->variant->id,
+                    'unit_id' => $this->variant->base_unit_id,
+                    'qty' => 10,
+                    'unit_cost' => 14000,
+                ],
+            ],
+        ])->assertCreated();
+
+        // 4. Cek notifikasi untuk admin
+        $adminNotifs = $this->getJson("/api/v1/core/notifications?outlet_id={$this->outlet->id}")
+            ->assertOk()
+            ->json('data');
+
+        $overdueNotifs = collect($adminNotifs)->where('type', 'po_overdue');
+        $this->assertCount(1, $overdueNotifs);
+        $this->assertStringContainsString($overduePoNo, $overdueNotifs->first()['title']);
+
+        $draftNotifs = collect($adminNotifs)->where('type', 'po_draft');
+        $this->assertCount(1, $draftNotifs);
+
+        $hppNotifs = collect($adminNotifs)->where('type', 'hpp_change');
+        $this->assertCount(1, $hppNotifs);
+        $this->assertStringContainsString('HPP Naik', $hppNotifs->first()['title']);
+
+        // 5. Cek Audit Log terfilter log_name=inventory
+        $auditLogs = $this->getJson('/api/v1/core/audit-logs?log_name=inventory')
+            ->assertOk()
+            ->json('data');
+
+        $this->assertTrue(collect($auditLogs)->every(fn ($row) => $row['log_name'] === 'inventory'));
+        $this->assertTrue(collect($auditLogs)->contains(fn ($row) => str_contains($row['description'], 'Perubahan HPP')));
+
+        // 6. Kasir tidak menerima notifikasi inventory/PO/HPP
+        Sanctum::actingAs($this->kasir);
+        $kasirNotifs = $this->getJson("/api/v1/core/notifications?outlet_id={$this->outlet->id}")
+            ->assertOk()
+            ->json('data');
+
+        $this->assertCount(0, collect($kasirNotifs)->whereIn('type', ['po_overdue', 'po_draft', 'hpp_change']));
     }
 }
