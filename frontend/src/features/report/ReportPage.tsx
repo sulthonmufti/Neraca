@@ -16,6 +16,7 @@ import {
   History,
   Loader2,
   Package,
+  Percent,
   Printer,
   Receipt,
   RotateCcw,
@@ -27,6 +28,8 @@ import {
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuthStore } from '../../stores/authStore';
+import { SalesAdvancedReports } from './SalesAdvancedReports';
+import { MemberFinanceReports } from './MemberFinanceReports';
 
 interface SummaryResponse {
   period: {
@@ -548,7 +551,12 @@ type ReportTab =
   | 'cashier'
   | 'transactions'
   | 'shifts'
-  | 'cash_movements';
+  | 'cash_movements'
+  | 'gross_profit'
+  | 'discounts'
+  | 'returns'
+  | 'receivables'
+  | 'wallets';
 
 export function ReportPage() {
   const queryClient = useQueryClient();
@@ -572,6 +580,11 @@ export function ReportPage() {
       'transactions',
       'shifts',
       'cash_movements',
+      'gross_profit',
+      'discounts',
+      'returns',
+      'receivables',
+      'wallets',
     ];
     if (tab && validTabs.includes(tab)) {
       setActiveTab(tab);
@@ -913,6 +926,13 @@ export function ReportPage() {
       ? ((summary.gross_profit / summary.net_sales) * 100).toFixed(1)
       : '0.0';
 
+  const isAdvancedTab =
+    activeTab === 'gross_profit' ||
+    activeTab === 'discounts' ||
+    activeTab === 'returns' ||
+    activeTab === 'receivables' ||
+    activeTab === 'wallets';
+
   // Export CSV sesuai tab aktif
   const handleExportCsv = async () => {
     const suffix = `${startDate}_sd_${endDate}.csv`;
@@ -1085,19 +1105,21 @@ export function ReportPage() {
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            disabled={exportingCsv}
-            className="h-10 px-4 rounded-xl bg-[#1c1c1e] hover:bg-black text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            {exportingCsv ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Download className="w-3.5 h-3.5" />
-            )}
-            {exportingCsv ? 'Mengunduh...' : 'Export CSV'}
-          </button>
+          {!isAdvancedTab && (
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={exportingCsv}
+              className="h-10 px-4 rounded-xl bg-[#1c1c1e] hover:bg-black text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {exportingCsv ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              {exportingCsv ? 'Mengunduh...' : 'Export CSV'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -1238,6 +1260,56 @@ export function ReportPage() {
             >
               <ArrowLeftRight className="w-3.5 h-3.5" />
               Kas Masuk / Keluar
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('gross_profit')}
+              className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'gross_profit' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
+              }`}
+            >
+              <TrendingUp className="w-3.5 h-3.5" />
+              Laba Kotor
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('discounts')}
+              className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'discounts' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
+              }`}
+            >
+              <Percent className="w-3.5 h-3.5" />
+              Diskon
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('returns')}
+              className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'returns' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
+              }`}
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Retur
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('receivables')}
+              className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'receivables' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
+              }`}
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              Piutang Member
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('wallets')}
+              className={`px-3.5 h-9 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'wallets' ? 'bg-[#1c1c1e] text-white' : 'text-slate-600'
+              }`}
+            >
+              <Wallet className="w-3.5 h-3.5" />
+              Saldo Member
             </button>
           </div>
 
@@ -1822,19 +1894,38 @@ export function ReportPage() {
           </div>
         )}
 
-        <TablePagination
-          currentPage={activePagination.currentPage}
-          totalPages={activePagination.totalPages}
-          totalItems={activePagination.totalItems}
-          startItem={activePagination.startItem}
-          endItem={activePagination.endItem}
-          pageSize={pageSize}
-          onPageChange={setCurrentPage}
-          onPageSizeChange={(size) => {
-            setPageSize(size);
-            setCurrentPage(1);
-          }}
-        />
+        {(activeTab === 'gross_profit' || activeTab === 'discounts' || activeTab === 'returns') && (
+          <SalesAdvancedReports
+            tab={activeTab}
+            outletId={outletId}
+            startDate={startDate}
+            endDate={endDate}
+          />
+        )}
+
+        {(activeTab === 'receivables' || activeTab === 'wallets') && (
+          <MemberFinanceReports
+            tab={activeTab}
+            startDate={startDate}
+            endDate={endDate}
+          />
+        )}
+
+        {!isAdvancedTab && (
+          <TablePagination
+            currentPage={activePagination.currentPage}
+            totalPages={activePagination.totalPages}
+            totalItems={activePagination.totalItems}
+            startItem={activePagination.startItem}
+            endItem={activePagination.endItem}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setCurrentPage(1);
+            }}
+          />
+        )}
       </div>
 
       {/* MODAL VOID TRANSAKSI */}
