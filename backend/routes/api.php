@@ -150,6 +150,12 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
         Route::get('/reports/sales/by-product', [ReportController::class, 'byProduct']);
         Route::get('/reports/sales/by-payment-method', [ReportController::class, 'byPaymentMethod']);
         Route::get('/reports/sales/by-cashier', [ReportController::class, 'byCashier']);
+
+        Route::get('/reports/sales/gross-profit', [ReportController::class, 'grossProfit']);
+        Route::get('/reports/sales/discounts', [ReportController::class, 'discounts']);
+        Route::get('/reports/sales/returns', [ReportController::class, 'returns']);
+        Route::get('/reports/members/receivables', [ReportController::class, 'memberReceivables']);
+        Route::get('/reports/members/wallets', [ReportController::class, 'memberWallets']);
     });
 
     // Saldo Prabayar Member (Top-Up & Riwayat Mutasi)

@@ -3,6 +3,7 @@
 namespace App\Modules\Reporting\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Reporting\Services\AdvancedReportService;
 use App\Modules\Reporting\Services\SalesReportService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -10,10 +11,14 @@ use Illuminate\Http\Request;
 class ReportController extends Controller
 {
     protected SalesReportService $salesReportService;
+    protected AdvancedReportService $advancedReportService;
 
-    public function __construct(SalesReportService $salesReportService)
-    {
+    public function __construct(
+        SalesReportService $salesReportService,
+        AdvancedReportService $advancedReportService
+    ) {
         $this->salesReportService = $salesReportService;
+        $this->advancedReportService = $advancedReportService;
     }
 
     public function summary(Request $request): JsonResponse
@@ -113,5 +118,81 @@ class ReportController extends Controller
             'message' => 'Target penjualan bulanan berhasil diperbarui',
             'data' => $data,
         ]);
+    }
+
+    public function grossProfit(Request $request): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $outletId = $request->query('outlet_id') ? (int) $request->query('outlet_id') : null;
+        $data = $this->advancedReportService->getGrossProfit(
+            $tenantId,
+            $outletId,
+            $request->query('start_date'),
+            $request->query('end_date')
+        );
+
+        return response()->json(['success' => true, 'data' => $data]);
+    }
+
+    public function discounts(Request $request): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $outletId = $request->query('outlet_id') ? (int) $request->query('outlet_id') : null;
+        $data = $this->advancedReportService->getDiscounts(
+            $tenantId,
+            $outletId,
+            $request->query('start_date'),
+            $request->query('end_date')
+        );
+
+        return response()->json(['success' => true, 'data' => $data]);
+    }
+
+    public function returns(Request $request): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $outletId = $request->query('outlet_id') ? (int) $request->query('outlet_id') : null;
+        $data = $this->advancedReportService->getReturns(
+            $tenantId,
+            $outletId,
+            $request->query('start_date'),
+            $request->query('end_date')
+        );
+
+        return response()->json(['success' => true, 'data' => $data]);
+    }
+
+    public function memberReceivables(Request $request): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $departmentId = $request->query('department_id') ? (int) $request->query('department_id') : null;
+        $search = $request->query('search');
+
+        $data = $this->advancedReportService->getMemberReceivables(
+            $tenantId,
+            $request->query('start_date'),
+            $request->query('end_date'),
+            $departmentId,
+            $search
+        );
+
+        return response()->json(['success' => true, 'data' => $data]);
+    }
+
+    public function memberWallets(Request $request): JsonResponse
+    {
+        $tenantId = $request->user()->tenant_id;
+        $departmentId = $request->query('department_id') ? (int) $request->query('department_id') : null;
+        $search = $request->query('search');
+
+        $data = $this->advancedReportService->getMemberWallets(
+            $tenantId,
+            $request->query('start_date'),
+            $request->query('end_date'),
+            $departmentId,
+            $search
+        );
+
+        return response()->json(['success' => true, 'data' => $data]);
     }
 }
