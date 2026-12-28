@@ -10,6 +10,7 @@ import {
   Loader2,
   Minus,
   PauseCircle,
+  Pencil,
   Plus,
   Search,
   ShoppingBag,
@@ -22,7 +23,13 @@ import {
 } from 'lucide-react';
 import { api, isNetworkError } from '../../lib/api';
 import { useAuthStore } from '../../stores/authStore';
-import { useCartStore } from '../../stores/cartStore';
+import {
+  useCartStore,
+  buildCartKey,
+  type CatalogItem,
+  type CartItem,
+  type SelectedModifier,
+} from '../../stores/cartStore';
 import { ReceiptModal, type ReceiptData } from './ReceiptModal';
 import { TodayHistoryModal } from './TodayHistoryModal';
 import { MemberWalletModal } from '../member/MemberWalletModal';
@@ -40,6 +47,7 @@ import {
 } from '../../lib/db-offline';
 import { useOfflineSync } from '../../hooks/useOfflineSync';
 import { OfflineQueueModal } from './OfflineQueueModal';
+import { ModifierPickerModal } from './ModifierPickerModal';
 
 interface HoldSale {
   id: number;
@@ -61,6 +69,8 @@ interface HoldSale {
     sku_snapshot: string;
     qty: number;
     unit_price: number;
+    modifiers?: SelectedModifier[] | string | null;
+    note?: string | null;
   }[];
 }
 
@@ -85,6 +95,19 @@ const filterPaymentMethods = <T extends { type: string }>(list: T[], memberId: n
     return true;
   });
 
+const parseModifiers = (raw: SelectedModifier[] | string | null | undefined): SelectedModifier[] => {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+};
+
 export function PosPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -98,11 +121,24 @@ export function PosPage() {
     member,
     addItem,
     updateQty,
+    updateItemCustomization,
     removeItem,
     setMember,
     loadHoldSale,
     clearCart,
   } = useCartStore();
+
+  const [modifierProduct, setModifierProduct] = useState<CatalogItem | null>(null);
+  const [editingCartItem, setEditingCartItem] = useState<CartItem | null>(null);
+
+  const handleSelectProduct = (product: CatalogItem) => {
+    if (product.modifier_groups && product.modifier_groups.length > 0) {
+      setEditingCartItem(null);
+      setModifierProduct(product);
+      return;
+    }
+    addItem(product);
+  };
 
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<number | 'all'>('all');
@@ -256,7 +292,7 @@ export function PosPage() {
       (p) => p.sku.toLowerCase() === q || p.barcodes.some((b) => b.toLowerCase() === q)
     );
     if (exact) {
-      addItem(exact);
+      handleSelectProduct(exact);
       setSearch('');
     }
   };
@@ -421,6 +457,9 @@ export function PosPage() {
       sku_snapshot: i.sku_snapshot,
       qty: i.qty,
       unit_price: i.unit_price,
+      modifiers: i.modifiers?.length ? i.modifiers : undefined,
+      modifier_option_ids: i.modifiers?.length ? i.modifiers.map((m) => m.option_id) : undefined,
+      note: i.note?.trim() || undefined,
     }));
     const totalPaid = paymentsPayload.reduce((sum, p) => sum + p.amount, 0);
     const change = Math.max(0, totalPaid - grandTotal);
@@ -506,6 +545,9 @@ export function PosPage() {
         sku_snapshot: i.sku_snapshot,
         qty: i.qty,
         unit_price: i.unit_price,
+        modifiers: i.modifiers?.length ? i.modifiers : undefined,
+        modifier_option_ids: i.modifiers?.length ? i.modifiers.map((m) => m.option_id) : undefined,
+        note: i.note?.trim() || undefined,
       }));
 
       if (mode === 'hold' && !isOnline) {
@@ -586,6 +628,8 @@ export function PosPage() {
             name_snapshot: i.name_snapshot,
             qty: i.qty,
             unit_price: i.unit_price,
+            modifiers: i.modifiers,
+            note: i.note || null,
           })),
           subtotal,
           discount_total: discountTotal,
@@ -632,6 +676,8 @@ export function PosPage() {
             name_snapshot: i.name_snapshot,
             qty: i.qty,
             unit_price: i.unit_price,
+            modifiers: i.modifiers,
+            note: i.note || null,
           })),
           subtotal: Number(sale?.subtotal ?? subtotal),
           discount_total: Number(sale?.discount_total ?? discountTotal),
@@ -695,7 +741,13 @@ export function PosPage() {
         receipt_no: sale?.receipt_no ?? payingHoldSale.receipt_no ?? undefined,
         sold_at: sale?.sold_at,
         member_name: payingHoldSale.member?.name ?? null,
-        items: payingHoldSale.items,
+        items: payingHoldSale.items.map((it) => ({
+          name_snapshot: it.name_snapshot,
+          qty: Number(it.qty),
+          unit_price: Number(it.unit_price),
+          modifiers: parseModifiers(it.modifiers),
+          note: it.note ?? null,
+        })),
         subtotal: Number(sale?.subtotal ?? payingHoldSale.grand_total),
         discount_total: Number(sale?.discount_total ?? 0),
         grand_total: finalGrandTotal,
@@ -737,15 +789,25 @@ export function PosPage() {
 
   // Muat ulang Hold Bill ke keranjang untuk diedit
   const handleResumeHold = (h: HoldSale) => {
-    const restoredItems = h.items.map((it) => ({
-      variant_id: it.variant_id,
-      unit_id: it.unit_id,
-      name_snapshot: it.name_snapshot,
-      sku_snapshot: it.sku_snapshot,
-      unit_code: 'pcs',
-      unit_price: Number(it.unit_price),
-      qty: Number(it.qty),
-    }));
+    const restoredItems: CartItem[] = h.items.map((it) => {
+      const mods = parseModifiers(it.modifiers);
+      const cleanNote = it.note ?? '';
+      const modDelta = mods.reduce((sum, m) => sum + Number(m.price_delta || 0), 0);
+      const unitPrice = Number(it.unit_price);
+      return {
+        cart_key: buildCartKey(it.variant_id, mods, cleanNote),
+        variant_id: it.variant_id,
+        unit_id: it.unit_id,
+        name_snapshot: it.name_snapshot,
+        sku_snapshot: it.sku_snapshot,
+        unit_code: 'pcs',
+        base_price: Math.max(0, unitPrice - modDelta),
+        unit_price: unitPrice,
+        qty: Number(it.qty),
+        modifiers: mods,
+        note: cleanNote,
+      };
+    });
     const restoredMember = h.member
       ? {
           id: h.member.id,
@@ -1006,13 +1068,18 @@ export function PosPage() {
                   key={product.variant_id}
                   type="button"
                   disabled={outOfStock}
-                  onClick={() => addItem(product)}
+                  onClick={() => handleSelectProduct(product)}
                   className="text-left bg-white rounded-[22px] p-4 shadow-[0_4px_20px_rgba(20,20,40,0.03)] hover:shadow-md hover:-translate-y-0.5 transition disabled:opacity-50 cursor-pointer flex flex-col justify-between min-h-[132px]"
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
-                      <span className="text-[11px] font-medium text-slate-400">
+                      <span className="text-[11px] font-medium text-slate-400 flex items-center gap-1.5">
                         {product.sku}
+                        {product.modifier_groups && product.modifier_groups.length > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-[#ede9fe] text-[#5b4bc4] text-[9px] font-semibold">
+                            Custom
+                          </span>
+                        )}
                       </span>
                       {product.track_stock && (
                         <span
@@ -1161,43 +1228,74 @@ export function PosPage() {
               Belum ada produk dipilih. Klik produk di sebelah kiri.
             </p>
           ) : (
-            items.map((item) => (
-              <div key={item.variant_id} className="flex items-center justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium text-[#1c1c1e] truncate">
-                    {item.name_snapshot}
-                  </div>
-                  <div className="text-xs text-slate-400">
-                    {formatRp(item.unit_price)} / {item.unit_code}
-                  </div>
-                </div>
+            items.map((item) => {
+              const catalogRef = (catalogData?.items ?? []).find(
+                (p) => p.variant_id === item.variant_id
+              );
+              const canEditMod = !!(catalogRef?.modifier_groups && catalogRef.modifier_groups.length > 0);
 
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => updateQty(item.variant_id, -1)}
-                    className="w-7 h-7 rounded-lg bg-[#F5F6FA] flex items-center justify-center text-slate-600 hover:bg-slate-200 cursor-pointer"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <span className="w-6 text-center text-xs font-semibold">{item.qty}</span>
-                  <button
-                    type="button"
-                    onClick={() => updateQty(item.variant_id, 1)}
-                    className="w-7 h-7 rounded-lg bg-[#F5F6FA] flex items-center justify-center text-slate-600 hover:bg-slate-200 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => removeItem(item.variant_id)}
-                    className="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+              return (
+                <div key={item.cart_key} className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-[#1c1c1e] truncate">
+                      {item.name_snapshot}
+                    </div>
+                    {item.modifiers && item.modifiers.length > 0 && (
+                      <div className="text-[11px] text-[#5b4bc4] leading-snug mt-0.5">
+                        {item.modifiers.map((m) => m.option_name).join(', ')}
+                      </div>
+                    )}
+                    {item.note && (
+                      <div className="text-[10px] italic text-slate-400 truncate">
+                        Catatan: {item.note}
+                      </div>
+                    )}
+                    <div className="text-xs text-slate-400 flex items-center gap-2 mt-0.5">
+                      <span>
+                        {formatRp(item.unit_price)} / {item.unit_code}
+                      </span>
+                      {canEditMod && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCartItem(item);
+                            setModifierProduct(catalogRef!);
+                          }}
+                          className="text-[#7c6fd6] hover:underline inline-flex items-center gap-0.5 text-[10px] font-semibold cursor-pointer"
+                        >
+                          <Pencil className="w-2.5 h-2.5" /> Ubah
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => updateQty(item.cart_key, -1)}
+                      className="w-7 h-7 rounded-lg bg-[#F5F6FA] flex items-center justify-center text-slate-600 hover:bg-slate-200 cursor-pointer"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="w-6 text-center text-xs font-semibold">{item.qty}</span>
+                    <button
+                      type="button"
+                      onClick={() => updateQty(item.cart_key, 1)}
+                      className="w-7 h-7 rounded-lg bg-[#F5F6FA] flex items-center justify-center text-slate-600 hover:bg-slate-200 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeItem(item.cart_key)}
+                      className="w-7 h-7 rounded-lg text-slate-400 hover:text-rose-500 flex items-center justify-center cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
 
@@ -1587,6 +1685,30 @@ export function PosPage() {
           outletId={outletId}
           onSuccessTopup={(newBal) => setMemberWalletBalance(newBal)}
           onClose={() => setPosWalletModalOpen(false)}
+        />
+      )}
+
+      {/* MODAL PILIH MODIFIER MENU */}
+      {modifierProduct && (
+        <ModifierPickerModal
+          product={modifierProduct}
+          mode={editingCartItem ? 'edit' : 'add'}
+          initialModifiers={editingCartItem?.modifiers}
+          initialNote={editingCartItem?.note}
+          initialQty={editingCartItem?.qty ?? 1}
+          onConfirm={(mods, itemNote, qty) => {
+            if (editingCartItem) {
+              updateItemCustomization(editingCartItem.cart_key, mods, itemNote, qty);
+            } else {
+              addItem(modifierProduct, mods, itemNote, qty);
+            }
+            setModifierProduct(null);
+            setEditingCartItem(null);
+          }}
+          onClose={() => {
+            setModifierProduct(null);
+            setEditingCartItem(null);
+          }}
         />
       )}
 

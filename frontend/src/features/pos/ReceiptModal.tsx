@@ -17,6 +17,8 @@ export interface ReceiptData {
     name_snapshot: string;
     qty: number;
     unit_price: number;
+    modifiers?: { group_name?: string; option_name: string; price_delta?: number }[] | null;
+    note?: string | null;
   }[];
   subtotal: number;
   discount_total: number;
@@ -230,6 +232,22 @@ export function ReceiptModal({ receipt, outlet, onClose }: Props) {
               {receipt.items.map((item, idx) => (
                 <div key={idx}>
                   <div className="font-semibold text-[#1c1c1e]">{item.name_snapshot}</div>
+                  {item.modifiers && item.modifiers.length > 0 && (
+                    <div className="pl-2 text-[9px] text-slate-600 space-y-0.5">
+                      {item.modifiers.map((m, mi) => (
+                        <div key={mi}>
+                          + {m.option_name}
+                          {Number(m.price_delta ?? 0) !== 0 &&
+                            ` (${Number(m.price_delta) > 0 ? '+' : ''}${formatRp(Number(m.price_delta))})`}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {item.note && (
+                    <div className="pl-2 text-[9px] italic text-slate-500">
+                      Catatan: {item.note}
+                    </div>
+                  )}
                   <div className="flex justify-between text-slate-600">
                     <span>
                       {item.qty} x {formatRp(item.unit_price)}
