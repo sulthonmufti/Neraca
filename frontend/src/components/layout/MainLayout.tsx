@@ -1,4 +1,5 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import {
   LayoutGrid,
   ShoppingCart,
@@ -10,12 +11,21 @@ import {
   LogOut,
   Search,
   Settings,
+  Coffee,
 } from 'lucide-react';
+import { api } from '../../lib/api';
 import { useAuthStore } from '../../stores/authStore';
 import { NeracaLogo } from '../brand/NeracaLogo';
 import { NotificationBell } from './NotificationBell';
 
-const navItems = [
+const navItems: {
+  to: string;
+  label: string;
+  subtitle: string;
+  icon: typeof LayoutGrid;
+  permission: string;
+  module?: string;
+}[] = [
   {
     to: '/overview',
     label: 'Overview',
@@ -65,14 +75,34 @@ const navItems = [
     icon: BarChart3,
     permission: 'report.view',
   },
+  {
+    to: '/cafe',
+    label: 'Modul Kafe',
+    subtitle: 'Modifier menu, resep bahan baku, dan denah meja',
+    icon: Coffee,
+    permission: 'catalog.manage',
+    module: 'cafe',
+  },
 ];
 
 export function MainLayout() {
-  const { user, hasPermission, logout } = useAuthStore();
+  const { user, outletId, hasPermission, logout } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const visibleNavItems = navItems.filter((item) => hasPermission(item.permission));
+  const { data: outletModules = {} } = useQuery<Record<string, boolean>>({
+    queryKey: ['outlet-bootstrap', outletId],
+    enabled: !!user,
+    staleTime: 30_000,
+    queryFn: async () => {
+      const res = await api.get('/bootstrap', { params: { outlet_id: outletId } });
+      return res.data?.data?.modules ?? {};
+    },
+  });
+
+  const visibleNavItems = navItems.filter(
+    (item) => hasPermission(item.permission) && (!item.module || !!outletModules[item.module])
+  );
   const currentNav = location.pathname.startsWith('/settings')
     ? {
         label: 'Pengaturan',
