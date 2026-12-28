@@ -3,6 +3,7 @@
 namespace App\Modules\Catalog\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Cafe\Services\ModifierValidationService;
 use App\Modules\Catalog\Models\Category;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductVariant;
@@ -16,6 +17,10 @@ use Illuminate\Support\Facades\DB;
 
 class PosCatalogController extends Controller
 {
+    public function __construct(
+        protected ModifierValidationService $modifierValidationService
+    ) {}
+
     public function catalog(Request $request): JsonResponse
     {
         $user = $request->user();
@@ -31,6 +36,8 @@ class PosCatalogController extends Controller
             ->where('tenant_id', $tenantId)
             ->first(['id', 'code', 'name', 'address', 'phone', 'receipt_header', 'receipt_footer']);
 
+        $cafeEnabled = $this->modifierValidationService->isCafeEnabled($outletId);
+
         $categories = Category::where('tenant_id', $tenantId)
             ->where('is_active', true)
             ->orderBy('sort_order')
@@ -40,6 +47,13 @@ class PosCatalogController extends Controller
             ->where('is_active', true)
             ->get()
             ->keyBy('id');
+
+        $modifiersByProduct = $cafeEnabled
+            ? $this->modifierValidationService->getGroupsByProductIds(
+                $tenantId,
+                $products->keys()->map(fn ($id) => (int) $id)->all()
+            )
+            : collect();
 
         $units = Unit::where('tenant_id', $tenantId)
             ->get()
@@ -62,7 +76,7 @@ class PosCatalogController extends Controller
             ->where('is_active', true)
             ->whereIn('product_id', $products->keys())
             ->get()
-            ->map(function ($variant) use ($products, $units, $taxes, $stockLevels, $barcodesByVariant) {
+            ->map(function ($variant) use ($products, $units, $taxes, $stockLevels, $barcodesByVariant, $modifiersByProduct) {
                 $product = $products->get($variant->product_id);
                 $unit = $units->get($variant->base_unit_id);
                 $tax = $product?->tax_id ? $taxes->get($product->tax_id) : null;
@@ -91,6 +105,7 @@ class PosCatalogController extends Controller
                     'tax_rate' => $tax ? (float) $tax->rate_percent : 0,
                     'tax_inclusive' => $tax ? (bool) $tax->is_inclusive : false,
                     'barcodes' => $barcodes,
+                    'modifier_groups' => $modifiersByProduct->get((int) $product->id, []),
                 ];
             })
             ->values();
@@ -98,6 +113,7 @@ class PosCatalogController extends Controller
         return response()->json([
             'success' => true,
             'data' => [
+                'cafe_enabled' => $cafeEnabled,
                 'outlet' => [
                     'tenant_name' => $tenant->name ?? 'NERACA POS',
                     'name' => $outlet->name ?? 'Outlet',

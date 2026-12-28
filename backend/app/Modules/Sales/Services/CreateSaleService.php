@@ -2,6 +2,7 @@
 
 namespace App\Modules\Sales\Services;
 
+use App\Modules\Cafe\Services\ModifierValidationService;
 use App\Modules\Cash\Models\Shift;
 use App\Modules\Cash\Services\RecordCashMovementService;
 use App\Modules\Catalog\Models\ProductVariant;
@@ -22,13 +23,16 @@ class CreateSaleService
 {
     protected RecordCashMovementService $recordCashMovementService;
     protected RecordStockMovementService $recordStockMovementService;
+    protected ModifierValidationService $modifierValidationService;
 
     public function __construct(
         RecordCashMovementService $recordCashMovementService,
-        RecordStockMovementService $recordStockMovementService
+        RecordStockMovementService $recordStockMovementService,
+        ModifierValidationService $modifierValidationService
     ) {
         $this->recordCashMovementService = $recordCashMovementService;
         $this->recordStockMovementService = $recordStockMovementService;
+        $this->modifierValidationService = $modifierValidationService;
     }
 
     public function execute(array $data, int $cashierId, int $tenantId): Sale
@@ -78,13 +82,37 @@ class CreateSaleService
             $counter->increment('last_number');
             $receiptNo = sprintf('INV-%s-%05d', str_replace('-', '', $today), $counter->last_number);
 
+            // Cek status modul kafe & preload varian untuk validasi modifier
+            $cafeEnabled = $this->modifierValidationService->isCafeEnabled((int) $outletId);
+            $itemVariantIds = collect($data['items'])->pluck('variant_id')->unique()->values()->all();
+            $itemVariants = ProductVariant::whereIn('id', $itemVariantIds)->get()->keyBy('id');
+
             // Hitung Total dari Items
             $subtotal = 0;
             $itemsData = [];
 
             foreach ($data['items'] as $item) {
-                $lineTotal = ($item['qty'] * $item['unit_price']) - ($item['discount_amount'] ?? 0);
+                /** @var ProductVariant|null $variant */
+                $variant = $itemVariants->get($item['variant_id']);
+                $resolvedMods = $variant
+                    ? $this->modifierValidationService->resolveAndValidateForItem(
+                        $tenantId,
+                        (int) $variant->product_id,
+                        $item,
+                        $cafeEnabled
+                    )
+                    : ['modifiers' => [], 'modifier_total' => 0, 'has_resolved_modifiers' => false];
+
+                $unitPrice = ($resolvedMods['has_resolved_modifiers'] && $variant)
+                    ? max(0, (int) $variant->sell_price + (int) $resolvedMods['modifier_total'])
+                    : (int) $item['unit_price'];
+
+                $lineTotal = ($item['qty'] * $unitPrice) - ($item['discount_amount'] ?? 0);
                 $subtotal += $lineTotal;
+
+                $modifiersSnapshot = $resolvedMods['has_resolved_modifiers']
+                    ? json_encode($resolvedMods['modifiers'])
+                    : (!empty($item['modifiers']) ? json_encode($item['modifiers']) : null);
 
                 $itemsData[] = [
                     'variant_id' => $item['variant_id'],
@@ -92,13 +120,13 @@ class CreateSaleService
                     'name_snapshot' => $item['name_snapshot'],
                     'sku_snapshot' => $item['sku_snapshot'],
                     'qty' => $item['qty'],
-                    'unit_price' => $item['unit_price'],
+                    'unit_price' => $unitPrice,
                     'cost_snapshot' => $item['cost_snapshot'] ?? 0,
                     'discount_amount' => $item['discount_amount'] ?? 0,
                     'tax_amount' => $item['tax_amount'] ?? 0,
                     'line_total' => $lineTotal,
-                    'modifiers' => json_encode($item['modifiers'] ?? null),
-                    'note' => $item['note'] ?? null,
+                    'modifiers' => $modifiersSnapshot,
+                    'note' => isset($item['note']) && trim((string) $item['note']) !== '' ? trim((string) $item['note']) : null,
                     'kitchen_status' => 'pending',
                     'created_at' => now(),
                     'updated_at' => now(),

@@ -1,5 +1,31 @@
 import { create } from 'zustand';
 
+export interface ModifierOptionItem {
+  id: number;
+  name: string;
+  price_delta: number;
+  is_default: boolean;
+}
+
+export interface ModifierGroupItem {
+  id: number;
+  name: string;
+  selection_type: 'single' | 'multiple';
+  is_required: boolean;
+  min_select: number;
+  max_select: number;
+  sort_order: number;
+  options: ModifierOptionItem[];
+}
+
+export interface SelectedModifier {
+  group_id: number;
+  group_name: string;
+  option_id: number;
+  option_name: string;
+  price_delta: number;
+}
+
 export interface CatalogItem {
   variant_id: number;
   product_id: number;
@@ -16,16 +42,21 @@ export interface CatalogItem {
   tax_rate: number;
   tax_inclusive: boolean;
   barcodes: string[];
+  modifier_groups?: ModifierGroupItem[];
 }
 
 export interface CartItem {
+  cart_key: string;
   variant_id: number;
   unit_id: number;
   name_snapshot: string;
   sku_snapshot: string;
   unit_code: string;
+  base_price: number;
   unit_price: number;
   qty: number;
+  modifiers: SelectedModifier[];
+  note: string;
 }
 
 export interface SelectedMember {
@@ -35,14 +66,38 @@ export interface SelectedMember {
   discount_percent?: number;
 }
 
+export function buildCartKey(
+  variantId: number,
+  modifiers: SelectedModifier[] = [],
+  note = ''
+): string {
+  const optPart = modifiers
+    .map((m) => m.option_id)
+    .sort((a, b) => a - b)
+    .join(',');
+  const notePart = note.trim().toLowerCase();
+  return `${variantId}|${optPart}|${notePart}`;
+}
+
 interface CartState {
   activeHoldId: number | null;
   items: CartItem[];
   member: SelectedMember | null;
   note: string;
-  addItem: (product: CatalogItem) => void;
-  updateQty: (variantId: number, delta: number) => void;
-  removeItem: (variantId: number) => void;
+  addItem: (
+    product: CatalogItem,
+    modifiers?: SelectedModifier[],
+    itemNote?: string,
+    qty?: number
+  ) => void;
+  updateQty: (cartKey: string, delta: number) => void;
+  updateItemCustomization: (
+    cartKey: string,
+    modifiers: SelectedModifier[],
+    itemNote: string,
+    qty?: number
+  ) => void;
+  removeItem: (cartKey: string) => void;
   setMember: (member: SelectedMember | null) => void;
   setNote: (note: string) => void;
   loadHoldSale: (holdId: number, items: CartItem[], member: SelectedMember | null) => void;
@@ -55,13 +110,18 @@ export const useCartStore = create<CartState>((set) => ({
   member: null,
   note: '',
 
-  addItem: (product) =>
+  addItem: (product, modifiers = [], itemNote = '', qty = 1) =>
     set((state) => {
-      const existing = state.items.find((i) => i.variant_id === product.variant_id);
+      const cleanNote = itemNote.trim();
+      const cartKey = buildCartKey(product.variant_id, modifiers, cleanNote);
+      const modifierDelta = modifiers.reduce((sum, m) => sum + Number(m.price_delta || 0), 0);
+      const unitPrice = Math.max(0, product.sell_price + modifierDelta);
+
+      const existing = state.items.find((i) => i.cart_key === cartKey);
       if (existing) {
         return {
           items: state.items.map((i) =>
-            i.variant_id === product.variant_id ? { ...i, qty: i.qty + 1 } : i
+            i.cart_key === cartKey ? { ...i, qty: i.qty + qty } : i
           ),
         };
       }
@@ -69,28 +129,70 @@ export const useCartStore = create<CartState>((set) => ({
         items: [
           ...state.items,
           {
+            cart_key: cartKey,
             variant_id: product.variant_id,
             unit_id: product.base_unit_id,
             name_snapshot: product.name,
             sku_snapshot: product.sku,
             unit_code: product.unit_code,
-            unit_price: product.sell_price,
-            qty: 1,
+            base_price: product.sell_price,
+            unit_price: unitPrice,
+            qty,
+            modifiers,
+            note: cleanNote,
           },
         ],
       };
     }),
 
-  updateQty: (variantId, delta) =>
+  updateQty: (cartKey, delta) =>
     set((state) => ({
       items: state.items
-        .map((i) => (i.variant_id === variantId ? { ...i, qty: i.qty + delta } : i))
+        .map((i) => (i.cart_key === cartKey ? { ...i, qty: i.qty + delta } : i))
         .filter((i) => i.qty > 0),
     })),
 
-  removeItem: (variantId) =>
+  updateItemCustomization: (cartKey, modifiers, itemNote, qty) =>
+    set((state) => {
+      const target = state.items.find((i) => i.cart_key === cartKey);
+      if (!target) return state;
+
+      const cleanNote = itemNote.trim();
+      const nextKey = buildCartKey(target.variant_id, modifiers, cleanNote);
+      const modifierDelta = modifiers.reduce((sum, m) => sum + Number(m.price_delta || 0), 0);
+      const nextPrice = Math.max(0, target.base_price + modifierDelta);
+      const nextQty = qty ?? target.qty;
+
+      const others = state.items.filter((i) => i.cart_key !== cartKey);
+      const collision = others.find((i) => i.cart_key === nextKey);
+
+      if (collision) {
+        return {
+          items: others.map((i) =>
+            i.cart_key === nextKey ? { ...i, qty: i.qty + nextQty } : i
+          ),
+        };
+      }
+
+      return {
+        items: state.items.map((i) =>
+          i.cart_key === cartKey
+            ? {
+                ...i,
+                cart_key: nextKey,
+                unit_price: nextPrice,
+                qty: nextQty,
+                modifiers,
+                note: cleanNote,
+              }
+            : i
+        ),
+      };
+    }),
+
+  removeItem: (cartKey) =>
     set((state) => ({
-      items: state.items.filter((i) => i.variant_id !== variantId),
+      items: state.items.filter((i) => i.cart_key !== cartKey),
     })),
 
   setMember: (member) => set({ member }),

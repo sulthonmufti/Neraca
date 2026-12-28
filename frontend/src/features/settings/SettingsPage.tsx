@@ -497,6 +497,8 @@ export function SettingsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['core-outlet-modules'] });
+      queryClient.invalidateQueries({ queryKey: ['outlet-bootstrap'] });
+      queryClient.invalidateQueries({ queryKey: ['pos-catalog'] });
       notify('success', 'Saklar modul outlet diperbarui.');
     },
     onError: (err) => notify('error', extractError(err, 'Gagal mengubah saklar modul.')),
