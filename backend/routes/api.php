@@ -15,6 +15,7 @@ use App\Modules\Catalog\Http\Controllers\CatalogManagementController;
 use App\Modules\Core\Http\Controllers\CoreController;
 use App\Modules\Member\Http\Controllers\MemberCreditController;
 use App\Modules\Inventory\Http\Controllers\PurchaseOrderController;
+use App\Modules\Cafe\Http\Controllers\ModifierController;
 
 // Route Publik (Tanpa Token)
 Route::prefix('v1')->group(function () {
@@ -93,6 +94,13 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
         Route::put('/catalog/products/{id}', [CatalogManagementController::class, 'updateProduct']);
         Route::delete('/catalog/products/{id}', [CatalogManagementController::class, 'destroyProduct']);
         Route::post('/catalog/products/import', [CatalogManagementController::class, 'importProducts']);
+
+        Route::get('/cafe/modifier-groups', [ModifierController::class, 'index']);
+        Route::post('/cafe/modifier-groups', [ModifierController::class, 'store']);
+        Route::put('/cafe/modifier-groups/{id}', [ModifierController::class, 'update']);
+        Route::delete('/cafe/modifier-groups/{id}', [ModifierController::class, 'destroy']);
+        Route::put('/cafe/modifier-groups/{id}/products', [ModifierController::class, 'assignProducts']);
+        Route::get('/cafe/modifier-products', [ModifierController::class, 'products']);
     });
 
     // Inventory (Khusus inventory.manage)
