@@ -141,6 +141,9 @@ const renderAuditDetails = (props: Record<string, any> | undefined): string[] =>
   if (props.term_days !== undefined && !props.changes) {
     parts.push(`Tempo: ${Number(props.term_days)} hari`);
   }
+  if (props.options_count !== undefined) {
+    parts.push(`${Number(props.options_count)} opsi`);
+  }
   if (props.void_reason) {
     parts.push(`Alasan: ${props.void_reason}`);
   }
@@ -1314,7 +1317,7 @@ export function SettingsPage() {
             <div>
               <h2 className="text-base font-semibold text-[#1c1c1e]">Audit Log Aktivitas</h2>
               <p className="text-xs text-slate-400">
-                Riwayat 100 aktivitas terbaru (penjualan, inventori/PO/HPP/supplier, member, katalog, pengguna).
+                Riwayat 100 aktivitas terbaru (penjualan, inventori/PO/HPP/supplier, kafe, member, katalog, pengguna).
               </p>
             </div>
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -1329,6 +1332,7 @@ export function SettingsPage() {
                 <option value="member">Member</option>
                 <option value="catalog">Katalog</option>
                 <option value="users">Pengguna</option>
+                <option value="cafe">Kafe (Modifier, Resep, Meja, KOT)</option>
               </select>
               <input
                 type="text"
