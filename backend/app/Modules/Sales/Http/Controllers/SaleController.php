@@ -20,6 +20,8 @@ use Illuminate\Database\QueryException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use App\Modules\Cash\Models\CashMovement;
+use App\Modules\Cafe\Services\ModifierValidationService;
+use App\Modules\Catalog\Models\ProductVariant;
 
 class SaleController extends Controller
 {
@@ -27,17 +29,20 @@ class SaleController extends Controller
     protected VoidSaleService $voidSaleService;
     protected ReturnSaleService $returnSaleService;
     protected PayHoldSaleService $payHoldSaleService;
+    protected ModifierValidationService $modifierValidationService;
 
     public function __construct(
         CreateSaleService $createSaleService,
         VoidSaleService $voidSaleService,
         ReturnSaleService $returnSaleService,
-        PayHoldSaleService $payHoldSaleService
+        PayHoldSaleService $payHoldSaleService,
+        ModifierValidationService $modifierValidationService
     ) {
         $this->createSaleService = $createSaleService;
         $this->voidSaleService = $voidSaleService;
         $this->returnSaleService = $returnSaleService;
         $this->payHoldSaleService = $payHoldSaleService;
+        $this->modifierValidationService = $modifierValidationService;
     }
 
     protected function buildHistoryQuery(Request $request)
@@ -253,6 +258,10 @@ class SaleController extends Controller
             'items.*.sku_snapshot' => 'required|string',
             'items.*.qty' => 'required|numeric|min:0.001',
             'items.*.unit_price' => 'required|integer|min:0',
+            'items.*.modifiers' => 'nullable|array',
+            'items.*.modifier_option_ids' => 'nullable|array',
+            'items.*.modifier_option_ids.*' => 'integer|min:1',
+            'items.*.note' => 'nullable|string|max:255',
         ];
 
         // Jika bukan hold, payments wajib diisi
@@ -326,6 +335,10 @@ class SaleController extends Controller
             'items.*.sku_snapshot' => 'required|string',
             'items.*.qty' => 'required|numeric|min:0.001',
             'items.*.unit_price' => 'required|integer|min:0',
+            'items.*.modifiers' => 'nullable|array',
+            'items.*.modifier_option_ids' => 'nullable|array',
+            'items.*.modifier_option_ids.*' => 'integer|min:1',
+            'items.*.note' => 'nullable|string|max:255',
         ]);
 
         if ($validator->fails()) {
@@ -349,12 +362,36 @@ class SaleController extends Controller
                     throw new \Exception('Hanya transaksi berstatus hold yang dapat diubah.');
                 }
 
+                $cafeEnabled = $this->modifierValidationService->isCafeEnabled((int) $sale->outlet_id);
+                $requestedItems = $request->input('items');
+                $itemVariantIds = collect($requestedItems)->pluck('variant_id')->unique()->values()->all();
+                $itemVariants = ProductVariant::whereIn('id', $itemVariantIds)->get()->keyBy('id');
+
                 $subtotal = 0;
                 $itemsData = [];
 
-                foreach ($request->input('items') as $item) {
-                    $lineTotal = ($item['qty'] * $item['unit_price']) - ($item['discount_amount'] ?? 0);
+                foreach ($requestedItems as $item) {
+                    /** @var ProductVariant|null $variant */
+                    $variant = $itemVariants->get($item['variant_id']);
+                    $resolvedMods = $variant
+                        ? $this->modifierValidationService->resolveAndValidateForItem(
+                            $user->tenant_id,
+                            (int) $variant->product_id,
+                            $item,
+                            $cafeEnabled
+                        )
+                        : ['modifiers' => [], 'modifier_total' => 0, 'has_resolved_modifiers' => false];
+
+                    $unitPrice = ($resolvedMods['has_resolved_modifiers'] && $variant)
+                        ? max(0, (int) $variant->sell_price + (int) $resolvedMods['modifier_total'])
+                        : (int) $item['unit_price'];
+
+                    $lineTotal = ($item['qty'] * $unitPrice) - ($item['discount_amount'] ?? 0);
                     $subtotal += $lineTotal;
+
+                    $modifiersSnapshot = $resolvedMods['has_resolved_modifiers']
+                        ? json_encode($resolvedMods['modifiers'])
+                        : (!empty($item['modifiers']) ? json_encode($item['modifiers']) : null);
 
                     $itemsData[] = [
                         'sale_id' => $sale->id,
@@ -363,13 +400,13 @@ class SaleController extends Controller
                         'name_snapshot' => $item['name_snapshot'],
                         'sku_snapshot' => $item['sku_snapshot'],
                         'qty' => $item['qty'],
-                        'unit_price' => $item['unit_price'],
+                        'unit_price' => $unitPrice,
                         'cost_snapshot' => $item['cost_snapshot'] ?? 0,
                         'discount_amount' => $item['discount_amount'] ?? 0,
                         'tax_amount' => $item['tax_amount'] ?? 0,
                         'line_total' => $lineTotal,
-                        'modifiers' => json_encode($item['modifiers'] ?? null),
-                        'note' => $item['note'] ?? null,
+                        'modifiers' => $modifiersSnapshot,
+                        'note' => isset($item['note']) && trim((string) $item['note']) !== '' ? trim((string) $item['note']) : null,
                         'kitchen_status' => 'pending',
                         'created_at' => now(),
                         'updated_at' => now(),
@@ -418,6 +455,11 @@ class SaleController extends Controller
                 'message' => 'Hold bill berhasil diperbarui',
                 'data' => $sale,
             ]);
+        } catch (HttpExceptionInterface $e) {
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], $e->getStatusCode());
         } catch (\Exception $e) {
             return response()->json([
                 'success' => false,
@@ -664,6 +706,10 @@ class SaleController extends Controller
             'items.*.sku_snapshot' => 'required|string',
             'items.*.qty' => 'required|numeric|min:0.001',
             'items.*.unit_price' => 'required|integer|min:0',
+            'items.*.modifiers' => 'nullable|array',
+            'items.*.modifier_option_ids' => 'nullable|array',
+            'items.*.modifier_option_ids.*' => 'integer|min:1',
+            'items.*.note' => 'nullable|string|max:255',
             'payments' => 'required|array|min:1',
             'payments.*.payment_method_id' => 'required|integer|exists:payment_methods,id',
             'payments.*.amount' => 'required|integer|min:0',
@@ -735,6 +781,8 @@ class SaleController extends Controller
                     $conflictType = 'wallet_balance';
                 } elseif (str_contains($lower, 'plafon') || str_contains($lower, 'kasbon')) {
                     $conflictType = 'credit_limit';
+                } elseif (str_contains($lower, 'modifier')) {
+                    $conflictType = 'modifier';
                 }
 
                 $summary['conflict']++;
