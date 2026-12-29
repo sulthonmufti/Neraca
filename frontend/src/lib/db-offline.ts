@@ -1,5 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { CatalogItem } from '../stores/cartStore';
+import type { CatalogItem, SelectedModifier } from '../stores/cartStore';
 import type { OutletReceiptInfo, ReceiptPaymentItem } from '../features/pos/ReceiptModal';
 
 export const OFFLINE_LIMITS = {
@@ -15,6 +15,9 @@ export interface OfflineSaleItemPayload {
   sku_snapshot: string;
   qty: number;
   unit_price: number;
+  modifiers?: SelectedModifier[];
+  modifier_option_ids?: number[];
+  note?: string;
 }
 
 export interface OfflinePaymentPayload {
@@ -65,6 +68,7 @@ export interface CachedMember {
 }
 
 export interface CachedCatalogPayload {
+  cafe_enabled?: boolean;
   outlet?: OutletReceiptInfo;
   categories: { id: number; name: string }[];
   items: CatalogItem[];
