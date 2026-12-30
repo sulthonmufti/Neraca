@@ -70,6 +70,7 @@ class PayHoldSaleService
                     'unit_id' => $item->unit_id,
                     'qty' => (float) $item->qty,
                     'cost_snapshot' => $item->cost_snapshot,
+                    'modifiers' => $item->modifiers,
                 ];
             })->toArray();
 

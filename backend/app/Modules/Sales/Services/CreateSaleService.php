@@ -3,6 +3,7 @@
 namespace App\Modules\Sales\Services;
 
 use App\Modules\Cafe\Services\ModifierValidationService;
+use App\Modules\Cafe\Services\RecipeService;
 use App\Modules\Cash\Models\Shift;
 use App\Modules\Cash\Services\RecordCashMovementService;
 use App\Modules\Catalog\Models\ProductVariant;
@@ -24,15 +25,18 @@ class CreateSaleService
     protected RecordCashMovementService $recordCashMovementService;
     protected RecordStockMovementService $recordStockMovementService;
     protected ModifierValidationService $modifierValidationService;
+    protected RecipeService $recipeService;
 
     public function __construct(
         RecordCashMovementService $recordCashMovementService,
         RecordStockMovementService $recordStockMovementService,
-        ModifierValidationService $modifierValidationService
+        ModifierValidationService $modifierValidationService,
+        RecipeService $recipeService
     ) {
         $this->recordCashMovementService = $recordCashMovementService;
         $this->recordStockMovementService = $recordStockMovementService;
         $this->modifierValidationService = $modifierValidationService;
+        $this->recipeService = $recipeService;
     }
 
     public function execute(array $data, int $cashierId, int $tenantId): Sale
@@ -114,6 +118,22 @@ class CreateSaleService
                     ? json_encode($resolvedMods['modifiers'])
                     : (!empty($item['modifiers']) ? json_encode($item['modifiers']) : null);
 
+                $costSnapshot = (int) ($item['cost_snapshot'] ?? 0);
+                if ($cafeEnabled && $variant) {
+                    $modOptIds = $resolvedMods['has_resolved_modifiers']
+                        ? array_column($resolvedMods['modifiers'], 'option_id')
+                        : $this->recipeService->extractModifierOptionIds($item);
+                    $bom = $this->recipeService->resolveItemBom(
+                        $tenantId,
+                        (int) $variant->id,
+                        (float) $item['qty'],
+                        $modOptIds
+                    );
+                    if ($bom['has_bom']) {
+                        $costSnapshot = $bom['unit_cost'];
+                    }
+                }
+
                 $itemsData[] = [
                     'variant_id' => $item['variant_id'],
                     'unit_id' => $item['unit_id'],
@@ -121,7 +141,7 @@ class CreateSaleService
                     'sku_snapshot' => $item['sku_snapshot'],
                     'qty' => $item['qty'],
                     'unit_price' => $unitPrice,
-                    'cost_snapshot' => $item['cost_snapshot'] ?? 0,
+                    'cost_snapshot' => $costSnapshot,
                     'discount_amount' => $item['discount_amount'] ?? 0,
                     'tax_amount' => $item['tax_amount'] ?? 0,
                     'line_total' => $lineTotal,
@@ -305,6 +325,7 @@ class CreateSaleService
      */
     public function deductStock(array $items, int $outletId, Sale $sale, int $userId): void
     {
+        $cafeEnabled = $this->modifierValidationService->isCafeEnabled($outletId);
         $sortedItems = collect($items)->sortBy('variant_id')->values();
         $variantIds = $sortedItems->pluck('variant_id')->unique();
 
@@ -318,10 +339,42 @@ class CreateSaleService
             ->get()
             ->keyBy(fn ($row) => $row->variant_id . '_' . $row->unit_id);
 
+        $ingredientDeductions = []; // [ingredient_variant_id => ['qty' => float, 'unit_cost' => int]]
+
         foreach ($sortedItems as $item) {
             $variant = $variants->get($item['variant_id']);
+            if (!$variant) {
+                continue;
+            }
 
-            if ($variant && $variant->product && $variant->product->track_stock) {
+            $bom = ['has_recipe' => false, 'has_bom' => false, 'usages' => []];
+            if ($cafeEnabled) {
+                $modOptIds = $this->recipeService->extractModifierOptionIds($item);
+                $bom = $this->recipeService->resolveItemBom(
+                    (int) $sale->tenant_id,
+                    (int) $variant->id,
+                    (float) $item['qty'],
+                    $modOptIds
+                );
+
+                foreach ($bom['usages'] as $usage) {
+                    $ingId = $usage['ingredient_variant_id'];
+                    if (!isset($ingredientDeductions[$ingId])) {
+                        $ingredientDeductions[$ingId] = [
+                            'qty' => 0.0,
+                            'unit_cost' => $usage['unit_cost'],
+                        ];
+                    }
+                    $ingredientDeductions[$ingId]['qty'] += $usage['base_qty'];
+                }
+            }
+
+            // Jika varian memiliki resep aktif, stok bahan baku yang dipotong (bukan stok produk jadi)
+            if ($bom['has_recipe']) {
+                continue;
+            }
+
+            if ($variant->product && $variant->product->track_stock) {
                 $factor = 1.0;
                 if ((int) $item['unit_id'] !== (int) $variant->base_unit_id) {
                     $unitKey = $item['variant_id'] . '_' . $item['unit_id'];
@@ -343,6 +396,29 @@ class CreateSaleService
                     'sales',
                     $sale->id,
                     "Penjualan #{$sale->receipt_no}"
+                );
+            }
+        }
+
+        // Potong bahan baku teragregasi secara terurut untuk mencegah deadlock
+        if (!empty($ingredientDeductions)) {
+            ksort($ingredientDeductions);
+            foreach ($ingredientDeductions as $ingVariantId => $info) {
+                $qtyToDeduct = round((float) $info['qty'], 3);
+                if ($qtyToDeduct <= 0) {
+                    continue;
+                }
+
+                $this->recordStockMovementService->execute(
+                    $outletId,
+                    (int) $ingVariantId,
+                    'recipe_usage',
+                    -1 * $qtyToDeduct,
+                    (int) $info['unit_cost'],
+                    $userId,
+                    'sales',
+                    $sale->id,
+                    "Pemakaian Resep #{$sale->receipt_no}"
                 );
             }
         }

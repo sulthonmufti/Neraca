@@ -4,6 +4,7 @@ namespace App\Modules\Catalog\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Cafe\Services\ModifierValidationService;
+use App\Modules\Cafe\Services\RecipeService;
 use App\Modules\Catalog\Models\Category;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductVariant;
@@ -18,7 +19,8 @@ use Illuminate\Support\Facades\DB;
 class PosCatalogController extends Controller
 {
     public function __construct(
-        protected ModifierValidationService $modifierValidationService
+        protected ModifierValidationService $modifierValidationService,
+        protected RecipeService $recipeService
     ) {}
 
     public function catalog(Request $request): JsonResponse
@@ -45,6 +47,7 @@ class PosCatalogController extends Controller
 
         $products = Product::where('tenant_id', $tenantId)
             ->where('is_active', true)
+            ->where('kind', '!=', 'ingredient')
             ->get()
             ->keyBy('id');
 
@@ -72,11 +75,21 @@ class PosCatalogController extends Controller
             ->get()
             ->groupBy('variant_id');
 
-        $variants = ProductVariant::where('tenant_id', $tenantId)
+        $rawVariants = ProductVariant::where('tenant_id', $tenantId)
             ->where('is_active', true)
             ->whereIn('product_id', $products->keys())
-            ->get()
-            ->map(function ($variant) use ($products, $units, $taxes, $stockLevels, $barcodesByVariant, $modifiersByProduct) {
+            ->get();
+
+        $recipeAvailability = $cafeEnabled
+            ? $this->recipeService->getCatalogRecipeAvailability(
+                $tenantId,
+                $rawVariants->pluck('id')->map(fn ($id) => (int) $id)->all(),
+                $stockLevels
+            )
+            : collect();
+
+        $variants = $rawVariants
+            ->map(function ($variant) use ($products, $units, $taxes, $stockLevels, $barcodesByVariant, $modifiersByProduct, $recipeAvailability) {
                 $product = $products->get($variant->product_id);
                 $unit = $units->get($variant->base_unit_id);
                 $tax = $product?->tax_id ? $taxes->get($product->tax_id) : null;
@@ -84,6 +97,8 @@ class PosCatalogController extends Controller
                     ->pluck('barcode')
                     ->values()
                     ->all();
+
+                $recipeInfo = $recipeAvailability->get((int) $variant->id);
 
                 $displayName = $variant->name && strtolower($variant->name) !== 'default'
                     ? "{$product->name} ({$variant->name})"
@@ -106,6 +121,9 @@ class PosCatalogController extends Controller
                     'tax_inclusive' => $tax ? (bool) $tax->is_inclusive : false,
                     'barcodes' => $barcodes,
                     'modifier_groups' => $modifiersByProduct->get((int) $product->id, []),
+                    'has_recipe' => (bool) ($recipeInfo['has_recipe'] ?? false),
+                    'recipe_cost' => isset($recipeInfo['recipe_cost']) ? (int) $recipeInfo['recipe_cost'] : null,
+                    'available_portions' => $recipeInfo['available_portions'] ?? null,
                 ];
             })
             ->values();

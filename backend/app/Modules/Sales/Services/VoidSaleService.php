@@ -68,10 +68,32 @@ class VoidSaleService
                 ->get()
                 ->keyBy(fn ($row) => $row->variant_id . '_' . $row->unit_id);
 
+            // Ledger pemakaian bahan baku resep & modifier saat penjualan
+            $recipeUsages = DB::table('stock_movements')
+                ->where('outlet_id', $sale->outlet_id)
+                ->where('ref_type', 'sales')
+                ->where('ref_id', $sale->id)
+                ->where('type', 'recipe_usage')
+                ->orderBy('variant_id')
+                ->get(['variant_id', 'qty_change', 'unit_cost']);
+
+            // Varian yang stok produk jadinya benar-benar dipotong langsung saat penjualan
+            $directSoldVariantIds = DB::table('stock_movements')
+                ->where('outlet_id', $sale->outlet_id)
+                ->where('ref_type', 'sales')
+                ->where('ref_id', $sale->id)
+                ->where('type', 'sale')
+                ->pluck('variant_id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+
             foreach ($sortedItems as $item) {
                 $variant = $variants->get($item->variant_id);
 
-                if ($variant && $variant->product && $variant->product->track_stock) {
+                if (
+                    $variant && $variant->product && $variant->product->track_stock
+                    && ($recipeUsages->isEmpty() || in_array((int) $item->variant_id, $directSoldVariantIds, true))
+                ) {
                     $factor = 1.0;
                     if ((int) $item->unit_id !== (int) $variant->base_unit_id) {
                         $unitKey = $item->variant_id . '_' . $item->unit_id;
@@ -95,6 +117,26 @@ class VoidSaleService
                         "Void Transaksi #{$sale->receipt_no}"
                     );
                 }
+            }
+
+            // Kembalikan pemakaian bahan baku resep & modifier persis sesuai ledger saat penjualan
+            foreach ($recipeUsages as $usage) {
+                $qtyToRestore = abs((float) $usage->qty_change);
+                if ($qtyToRestore <= 0) {
+                    continue;
+                }
+
+                $this->recordStockMovementService->execute(
+                    $sale->outlet_id,
+                    (int) $usage->variant_id,
+                    'recipe_void',
+                    $qtyToRestore,
+                    (int) $usage->unit_cost,
+                    $userId,
+                    'sales',
+                    $sale->id,
+                    "Void Pemakaian Resep #{$sale->receipt_no}"
+                );
             }
 
             //Balikkan Aliran Kas Laci (Cash Ledger tipe 'refund_cash') jika shift masih open

@@ -2,6 +2,8 @@
 
 namespace App\Modules\Sales\Services;
 
+use App\Modules\Cafe\Services\ModifierValidationService;
+use App\Modules\Cafe\Services\RecipeService;
 use App\Modules\Cash\Models\Shift;
 use App\Modules\Cash\Services\RecordCashMovementService;
 use App\Modules\Catalog\Models\ProductVariant;
@@ -23,13 +25,19 @@ class ReturnSaleService
 {
     protected RecordCashMovementService $recordCashMovementService;
     protected RecordStockMovementService $recordStockMovementService;
+    protected ModifierValidationService $modifierValidationService;
+    protected RecipeService $recipeService;
 
     public function __construct(
         RecordCashMovementService $recordCashMovementService,
-        RecordStockMovementService $recordStockMovementService
+        RecordStockMovementService $recordStockMovementService,
+        ModifierValidationService $modifierValidationService,
+        RecipeService $recipeService
     ) {
         $this->recordCashMovementService = $recordCashMovementService;
         $this->recordStockMovementService = $recordStockMovementService;
+        $this->modifierValidationService = $modifierValidationService;
+        $this->recipeService = $recipeService;
     }
 
     public function execute(int $saleId, array $data, int $userId): SaleReturn
@@ -145,6 +153,7 @@ class ReturnSaleService
                 ->values();
 
             if ($restockItems->isNotEmpty()) {
+                $cafeEnabled = $this->modifierValidationService->isCafeEnabled((int) $sale->outlet_id);
                 $variantIds = $restockItems->map(fn ($r) => $r['sale_item']->variant_id)->unique();
                 $variants = ProductVariant::with('product')
                     ->whereIn('id', $variantIds)
@@ -156,11 +165,41 @@ class ReturnSaleService
                     ->get()
                     ->keyBy(fn ($u) => $u->variant_id . '_' . $u->unit_id);
 
+                $ingredientRestores = [];
+
                 foreach ($restockItems as $row) {
                     $saleItem = $row['sale_item'];
                     $variant = $variants->get($saleItem->variant_id);
+                    if (!$variant) {
+                        continue;
+                    }
 
-                    if ($variant && $variant->product && $variant->product->track_stock) {
+                    $bom = ['has_recipe' => false, 'usages' => []];
+                    if ($cafeEnabled) {
+                        $modOptIds = $this->recipeService->extractModifierOptionIds($saleItem->modifiers);
+                        $bom = $this->recipeService->resolveItemBom(
+                            (int) $sale->tenant_id,
+                            (int) $variant->id,
+                            (float) $row['qty'],
+                            $modOptIds
+                        );
+                        foreach ($bom['usages'] as $usage) {
+                            $ingId = $usage['ingredient_variant_id'];
+                            if (!isset($ingredientRestores[$ingId])) {
+                                $ingredientRestores[$ingId] = [
+                                    'qty' => 0.0,
+                                    'unit_cost' => $usage['unit_cost'],
+                                ];
+                            }
+                            $ingredientRestores[$ingId]['qty'] += $usage['base_qty'];
+                        }
+                    }
+
+                    if ($bom['has_recipe']) {
+                        continue;
+                    }
+
+                    if ($variant->product && $variant->product->track_stock) {
                         $factor = 1.0;
                         if ((int) $saleItem->unit_id !== (int) $variant->base_unit_id) {
                             $unitKey = $saleItem->variant_id . '_' . $saleItem->unit_id;
@@ -182,6 +221,28 @@ class ReturnSaleService
                             'sale_returns',
                             $saleReturn->id,
                             "Retur #{$saleReturn->return_no} (Struk #{$sale->receipt_no})"
+                        );
+                    }
+                }
+
+                if (!empty($ingredientRestores)) {
+                    ksort($ingredientRestores);
+                    foreach ($ingredientRestores as $ingVariantId => $info) {
+                        $qtyToRestore = round((float) $info['qty'], 3);
+                        if ($qtyToRestore <= 0) {
+                            continue;
+                        }
+
+                        $this->recordStockMovementService->execute(
+                            $sale->outlet_id,
+                            (int) $ingVariantId,
+                            'recipe_return',
+                            $qtyToRestore,
+                            (int) $info['unit_cost'],
+                            $userId,
+                            'sale_returns',
+                            $saleReturn->id,
+                            "Retur Bahan Resep #{$saleReturn->return_no} (Struk #{$sale->receipt_no})"
                         );
                     }
                 }
