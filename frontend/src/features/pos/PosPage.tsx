@@ -1062,7 +1062,14 @@ export function PosPage() {
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
             {filteredProducts.map((product) => {
-              const outOfStock = product.track_stock && product.stock_qty <= 0;
+              const recipeOutOfStock =
+                !!product.has_recipe &&
+                product.available_portions !== null &&
+                product.available_portions !== undefined &&
+                product.available_portions <= 0;
+              const outOfStock =
+                recipeOutOfStock ||
+                (!product.has_recipe && product.track_stock && product.stock_qty <= 0);
               return (
                 <button
                   key={product.variant_id}
@@ -1081,7 +1088,19 @@ export function PosPage() {
                           </span>
                         )}
                       </span>
-                      {product.track_stock && (
+                      {product.has_recipe &&
+                      product.available_portions !== null &&
+                      product.available_portions !== undefined ? (
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                            recipeOutOfStock
+                              ? 'bg-rose-50 text-rose-600'
+                              : 'bg-[#ede9fe] text-[#5b4bc4]'
+                          }`}
+                        >
+                          {recipeOutOfStock ? 'Bahan Habis' : `Porsi: ${product.available_portions}`}
+                        </span>
+                      ) : product.track_stock ? (
                         <span
                           className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
                             outOfStock
@@ -1091,7 +1110,7 @@ export function PosPage() {
                         >
                           Stok: {product.stock_qty}
                         </span>
-                      )}
+                      ) : null}
                     </div>
                     <h3 className="text-sm font-semibold text-[#1c1c1e] mt-1.5 line-clamp-2">
                       {product.name}

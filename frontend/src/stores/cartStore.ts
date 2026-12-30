@@ -43,6 +43,9 @@ export interface CatalogItem {
   tax_inclusive: boolean;
   barcodes: string[];
   modifier_groups?: ModifierGroupItem[];
+  has_recipe?: boolean;
+  recipe_cost?: number | null;
+  available_portions?: number | null;
 }
 
 export interface CartItem {

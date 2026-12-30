@@ -11,7 +11,7 @@ import { InventoryPage } from './features/inventory/InventoryPage';
 import { MemberPage } from './features/member/MemberPage';
 import { ReportPage } from './features/report/ReportPage';
 import { SettingsPage } from './features/settings/SettingsPage';
-import { CafeModifierPage } from './features/cafe/CafeModifierPage';
+import { CafePage } from './features/cafe/CafePage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -58,7 +58,7 @@ export default function App() {
             <Route path="inventory" element={<InventoryPage />} />
             <Route path="members" element={<MemberPage />} />
             <Route path="reports" element={<ReportPage />} />
-            <Route path="cafe" element={<CafeModifierPage />} />
+            <Route path="cafe" element={<CafePage />} />
             <Route path="settings" element={<SettingsPage />} />
           </Route>
 

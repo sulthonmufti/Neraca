@@ -16,6 +16,7 @@ use App\Modules\Core\Http\Controllers\CoreController;
 use App\Modules\Member\Http\Controllers\MemberCreditController;
 use App\Modules\Inventory\Http\Controllers\PurchaseOrderController;
 use App\Modules\Cafe\Http\Controllers\ModifierController;
+use App\Modules\Cafe\Http\Controllers\RecipeController;
 
 // Route Publik (Tanpa Token)
 Route::prefix('v1')->group(function () {
@@ -101,6 +102,14 @@ Route::middleware(['auth:sanctum'])->prefix('v1')->group(function () {
         Route::delete('/cafe/modifier-groups/{id}', [ModifierController::class, 'destroy']);
         Route::put('/cafe/modifier-groups/{id}/products', [ModifierController::class, 'assignProducts']);
         Route::get('/cafe/modifier-products', [ModifierController::class, 'products']);
+
+        Route::get('/cafe/recipes', [RecipeController::class, 'index']);
+        Route::get('/cafe/recipes/form-options', [RecipeController::class, 'formOptions']);
+        Route::post('/cafe/recipes', [RecipeController::class, 'store']);
+        Route::delete('/cafe/recipes/{id}', [RecipeController::class, 'destroy']);
+        Route::post('/cafe/recipes/{id}/sync-cost', [RecipeController::class, 'syncCost']);
+        Route::post('/cafe/recipes/sync-all-costs', [RecipeController::class, 'syncAllCosts']);
+        Route::put('/cafe/modifier-options/{optionId}/ingredients', [RecipeController::class, 'syncModifierIngredients']);
     });
 
     // Inventory (Khusus inventory.manage)
