@@ -196,7 +196,7 @@ Run the Laravel feature test suite inside the Docker container:
 sudo docker compose exec app php artisan test
 ```
 
-The feature test suite covers POS sale flows (`PosSaleFlowTest`), void/return manager PIN security (`VoidAndReturnSecurityTest`), shift cash reconciliation (`ShiftReconciliationTest`), RBAC permissions & bulk catalog import (`PermissionAndCatalogImportTest`), member wallet (`MemberWalletTest`), and member credit/billing/payroll (`MemberCreditTest`).
+The feature test suite covers POS sale flows (`PosSaleFlowTest`), void/return manager PIN security (`VoidAndReturnSecurityTest`), shift cash reconciliation (`ShiftReconciliationTest`), RBAC permissions & bulk catalog import (`PermissionAndCatalogImportTest`), member wallet (`MemberWalletTest`), member credit/billing/payroll (`MemberCreditTest`), offline sale sync (`OfflineSyncTest`), purchase orders & receiving (`PurchaseOrderAndReceivingTest`), advanced reporting (`AdvancedReportTest`), cafe modifiers (`CafeModifierTest`), and cafe recipes (`CafeRecipeTest`).
 
 1. **Navigate to the frontend directory & install dependencies:**
    ```bash
@@ -219,12 +219,12 @@ The feature test suite covers POS sale flows (`PosSaleFlowTest`), void/return ma
 |---|---|---|
 | **Core** | ✅ Active | Multi-tenancy, multi-outlet, user credentials & manager/cash drawer PINs, Spatie RBAC & route permission middleware, Sanctum auth, payment methods, taxes, outlet modules, audit logs, real-time activity notifications, and tenant settings. |
 | **Catalog** | ✅ Active | Products, multi-variant SKUs, barcodes, base & secondary unit conversions, price lists, promotions, bulk Excel/spreadsheet import, full CRUD API & active POS catalog endpoint. |
-| **Sales** | ✅ Active | High-concurrency atomic receipt numbering, cart checkout, multi-tender split payments, Hold Bill (hold, edit, cancel, pay), void sale, and sale returns with restocking (guarded by manager PIN). |
+| **Sales** | ✅ Active | High-concurrency atomic receipt numbering, cart checkout, multi-tender split payments, Hold Bill (hold, edit, cancel, pay), void sale, sale returns with restocking (guarded by manager PIN), offline sale sync, and cafe modifier/recipe integration. |
 | **Cash** | ✅ Active | Cash register assignment, shift open/close with expected vs counted cash variance calculation, shift cash-in / cash-out movement ledger. |
-| **Inventory** | ✅ Active | Supplier registry, Goods Receipts (GRN) with Moving Average Cost (HPP) recalculation, stock levels with reorder point warnings, stock movements ledger, and stock opnames (variance tracking). |
+| **Inventory** | ✅ Active | Supplier registry, Purchase Orders (PO), Goods Receipts (GRN) linked to POs with Moving Average Cost (HPP) recalculation, stock levels with reorder point warnings, stock movements ledger, and stock opnames (variance tracking). |
 | **Member** | ✅ Active | Departments, Member Types with custom discount rates and credit limits, Member profiles with card codes, member wallet ledger (top-up, POS payment & void/return refund), member credit (kasbon), monthly billing, payroll deductions, and auto discount calculation on checkout. |
-| **Reporting** | ✅ Active | Sales summary (turnover, discounts, taxes, returns, COGS, gross profit), product-level sales breakdown, payment method distribution, and cashier performance reports. |
-| **Cafe** | 🔲 Planned | Table layouts, kitchen order routing, add-on modifier groups. |
+| **Reporting** | ✅ Active | Sales summary (turnover, discounts, taxes, returns, COGS, gross profit), product-level sales breakdown, payment method distribution, cashier performance, and advanced sales & member finance reports. |
+| **Cafe** | ✅ Active | Product modifier groups/options (`ModifierPickerModal`), product & modifier ingredient recipes with automatic stock deduction on sale and restocking on void/return. |
 | **Canteen** | 🔲 Planned | Stall multi-vendor settlement, prepaid canteen balances. |
 | **Koperasi** | 🔲 Planned | Savings and loan management, automated payroll deductions. |
 
@@ -247,6 +247,8 @@ The frontend application provides an intuitive interface tailored for touchscree
    - Real-time cart calculations (subtotal, member discounts, taxes, rounding, grand total).
    - Member search / card lookup for automatic tier discounts.
    - **Split & Multi-Payment:** Unified single and split payment validation (Cash, EDC, QRIS, Member Wallet, Member Credit) with payment method breakdown on receipts.
+   - **Cafe Modifiers:** Select add-on modifier options and item notes via `ModifierPickerModal`.
+   - **Offline Mode & PWA:** Queue transactions in IndexedDB (`OfflineQueueModal`) when offline and automatically sync when back online.
    - **Hold Bills:** Park pending orders with custom notes, retrieve and resume, edit, or cancel hold bills.
    - **Receipt Modal:** Thermal printer receipt layout (optimized for 58mm/80mm paper) with automatic paper cut formatting, payment breakdown, and browser print trigger.
 
@@ -263,6 +265,7 @@ The frontend application provides an intuitive interface tailored for touchscree
 
 6. **Warehouse Stock (`/inventory`)**
    - **Stock & Reorder Point:** Live balance across variants with reorder point badges and low-stock indicators.
+   - **Purchase Orders (`PurchaseOrderTab`):** Create, manage, and receive Purchase Orders directly into Goods Receipts.
    - **Goods Receipt (GRN):** Record incoming purchase shipments from suppliers, update costs, and receive stock.
    - **Stock Take (Opname):** Physical stock count verification against system balance with discrepancy tracking and notes.
    - **Suppliers:** Manage vendor list and contact information.
@@ -281,9 +284,14 @@ The frontend application provides an intuitive interface tailored for touchscree
    - **Shift History Tab:** View cashier shift logs with opening/closing balances, variances, and performance metrics.
    - **Cash Movements Tab:** Detailed cash-in/cash-out records with reasons, categories, and summary totals.
    - **Void & Return Modals:** View void/return transaction details directly from report table, with manager PIN verification for voiding or returning sales.
+   - **Advanced Reports:** Inspect advanced sales analytics (`SalesAdvancedReports`) and member finance reports (`MemberFinanceReports`).
    - **Receipt Reprint:** Reprint past transaction receipts with thermal printer formatting (58mm/80mm paper size optimized).
 
-9. **Settings (`/settings`)** *(Permission-guarded)*
+9. **Cafe Management (`/cafe`)**
+   - **Modifiers:** Configure add-on modifier groups, options, and pricing (`CafeModifierPage`).
+   - **Recipes (`CafeRecipeTab`):** Define product and modifier ingredient recipes for automatic stock deduction and restocking.
+
+10. **Settings (`/settings`)** *(Permission-guarded)*
    - **Outlets & Modules:** Manage outlet profiles and toggle enabled modules per outlet.
    - **Users & Roles:** Create, update, and deactivate staff accounts, assign Spatie roles, and configure manager/cash drawer PINs.
    - **Taxes & Payment Methods:** Configure tax rates and active payment methods.
