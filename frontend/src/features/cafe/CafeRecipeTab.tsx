@@ -1,7 +1,10 @@
 import { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
+  AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   ChefHat,
   Loader2,
@@ -14,6 +17,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuthStore } from '../../stores/authStore';
+import type { BottleneckIngredient } from '../../stores/cartStore';
 
 interface RecipeIngredientRow {
   id: number;
@@ -22,6 +26,10 @@ interface RecipeIngredientRow {
   name: string;
   unit_id: number;
   unit_code: string;
+  base_unit_code?: string;
+  track_stock?: boolean;
+  current_stock?: number | null;
+  max_portions?: number | null;
   qty: number;
   waste_percent: number;
   base_qty_per_portion: number;
@@ -43,6 +51,7 @@ interface RecipeRecord {
   note: string | null;
   is_active: boolean;
   available_portions: number | null;
+  bottleneck_ingredient?: BottleneckIngredient | null;
   items: RecipeIngredientRow[];
 }
 
@@ -99,6 +108,8 @@ interface FormIngredientItem {
   note: string;
 }
 
+const LOW_PORTION_THRESHOLD = 5;
+
 const formatRp = (n: number) =>
   new Intl.NumberFormat('id-ID', {
     style: 'currency',
@@ -106,12 +117,16 @@ const formatRp = (n: number) =>
     maximumFractionDigits: 0,
   }).format(n);
 
+const formatQty = (n: number) =>
+  Number(n).toLocaleString('id-ID', { maximumFractionDigits: 3 });
+
 const extractErr = (err: any, fallback: string) => {
   const firstErr = Object.values(err.response?.data?.errors ?? {})[0] as string[] | undefined;
   return firstErr?.[0] || err.response?.data?.message || fallback;
 };
 
 export function CafeRecipeTab() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const outletId = useAuthStore((s) => s.outletId);
 
@@ -163,6 +178,48 @@ export function CafeRecipeTab() {
     for (const ing of ingredients) map.set(ing.variant_id, ing);
     return map;
   }, [ingredients]);
+
+  // Ringkasan bahan baku kritis (cukup untuk <= 5 porsi atau habis) dari seluruh resep aktif
+  const criticalIngredients = useMemo(() => {
+    const map = new Map<
+      number,
+      {
+        variant_id: number;
+        name: string;
+        stock_qty: number;
+        unit_code: string;
+        min_portions: number;
+        affected_menus: string[];
+      }
+    >();
+
+    for (const r of recipes) {
+      if (!r.is_active) continue;
+      for (const it of r.items) {
+        if (it.max_portions === null || it.max_portions === undefined) continue;
+        if (it.max_portions > LOW_PORTION_THRESHOLD) continue;
+
+        const existing = map.get(it.ingredient_variant_id);
+        if (!existing) {
+          map.set(it.ingredient_variant_id, {
+            variant_id: it.ingredient_variant_id,
+            name: it.name,
+            stock_qty: Number(it.current_stock ?? 0),
+            unit_code: it.base_unit_code || it.unit_code,
+            min_portions: it.max_portions,
+            affected_menus: [r.menu_name],
+          });
+        } else {
+          existing.min_portions = Math.min(existing.min_portions, it.max_portions);
+          if (!existing.affected_menus.includes(r.menu_name)) {
+            existing.affected_menus.push(r.menu_name);
+          }
+        }
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => a.min_portions - b.min_portions);
+  }, [recipes]);
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ['cafe-recipes'] });
@@ -283,7 +340,6 @@ export function CafeRecipeTab() {
     );
   };
 
-  // Estimasi live HPP saat mengedit form resep
   const liveEstimatedCost = useMemo(() => {
     const y = Math.max(0.001, Number(yieldQty) || 1);
     let total = 0;
@@ -398,108 +454,217 @@ export function CafeRecipeTab() {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {recipes.map((r) => {
-              const costDiff = r.calculated_cost !== r.current_cost_price;
-              return (
-                <div
-                  key={r.id}
-                  className="p-5 rounded-2xl border border-slate-100 bg-[#F5F6FA]/40 flex flex-col justify-between gap-3"
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-bold text-sm text-[#1c1c1e]">{r.menu_name}</div>
-                        <div className="text-[11px] font-mono text-slate-400">
-                          {r.sku} · Hasil: {r.yield_qty} porsi
+          <div className="space-y-4">
+            {/* Banner Bahan Baku Kritis / Perlu Restock */}
+            {criticalIngredients.length > 0 && (
+              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200/70 space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-amber-900 font-semibold text-xs">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      {criticalIngredients.length} Bahan Baku Menipis / Habis (≤ {LOW_PORTION_THRESHOLD} porsi)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/inventory')}
+                    className="px-3 h-8 rounded-xl bg-amber-900 hover:bg-black text-white text-[11px] font-semibold inline-flex items-center gap-1.5 w-fit cursor-pointer"
+                  >
+                    Restock di Stok Gudang
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {criticalIngredients.map((ci) => (
+                    <div
+                      key={ci.variant_id}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] border ${
+                        ci.min_portions <= 0
+                          ? 'bg-rose-50 border-rose-200 text-rose-700'
+                          : 'bg-white border-amber-200 text-amber-900'
+                      }`}
+                    >
+                      <span className="font-semibold">{ci.name}</span>
+                      <span className="mx-1">·</span>
+                      <span>
+                        Sisa <b>{formatQty(ci.stock_qty)} {ci.unit_code}</b>
+                      </span>
+                      <span className="mx-1">·</span>
+                      <span>
+                        {ci.min_portions <= 0 ? 'Habis' : `Cukup ${ci.min_portions} porsi`}
+                      </span>
+                      <span className="text-[10px] opacity-75 ml-1">
+                        ({ci.affected_menus.join(', ')})
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {recipes.map((r) => {
+                const costDiff = r.calculated_cost !== r.current_cost_price;
+                const bottleneck = r.bottleneck_ingredient;
+                const isLow = r.available_portions !== null && r.available_portions <= LOW_PORTION_THRESHOLD;
+                const isEmpty = r.available_portions !== null && r.available_portions <= 0;
+
+                return (
+                  <div
+                    key={r.id}
+                    className="p-5 rounded-2xl border border-slate-100 bg-[#F5F6FA]/40 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-sm text-[#1c1c1e]">{r.menu_name}</div>
+                          <div className="text-[11px] font-mono text-slate-400">
+                            {r.sku} · Hasil: {r.yield_qty} porsi
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {r.available_portions !== null && (
+                        <div className="flex items-center gap-1.5">
+                          {r.available_portions !== null && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                isEmpty
+                                  ? 'bg-rose-50 text-rose-600'
+                                  : isLow
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-emerald-50 text-emerald-700'
+                              }`}
+                            >
+                              {isEmpty ? 'Bahan Habis' : `Est. ${r.available_portions} porsi`}
+                            </span>
+                          )}
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                              r.available_portions > 0
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-rose-50 text-rose-600'
+                              r.is_active ? 'bg-[#ede9fe] text-[#5b4bc4]' : 'bg-slate-200 text-slate-500'
                             }`}
                           >
-                            Est. {r.available_portions} porsi
-                          </span>
-                        )}
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                            r.is_active ? 'bg-[#ede9fe] text-[#5b4bc4]' : 'bg-slate-200 text-slate-500'
-                          }`}
-                        >
-                          {r.is_active ? 'Aktif' : 'Nonaktif'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-2 text-xs">
-                      <div className="p-2.5 rounded-xl bg-white">
-                        <div className="text-[10px] text-slate-400">Harga Jual</div>
-                        <div className="font-bold text-[#1c1c1e]">{formatRp(r.sell_price)}</div>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-white">
-                        <div className="text-[10px] text-slate-400">HPP Resep</div>
-                        <div className="font-bold text-[#7c6fd6]">{formatRp(r.calculated_cost)}</div>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-white">
-                        <div className="text-[10px] text-slate-400">Margin</div>
-                        <div className="font-bold text-emerald-700">{r.margin_pct}%</div>
-                      </div>
-                    </div>
-
-                    {costDiff && (
-                      <div className="text-[10px] text-amber-700 bg-amber-50 px-3 py-1.5 rounded-lg">
-                        HPP master ({formatRp(r.current_cost_price)}) berbeda dari HPP resep terbaru ({formatRp(r.calculated_cost)}).
-                      </div>
-                    )}
-
-                    <div className="space-y-1 pt-2 border-t border-slate-200/60">
-                      {r.items.map((it) => (
-                        <div key={it.id} className="flex items-center justify-between text-xs">
-                          <span className="text-slate-700 truncate pr-2">
-                            {it.name} · <b>{it.qty} {it.unit_code}</b>
-                            {it.waste_percent > 0 && (
-                              <span className="text-[10px] text-amber-700 ml-1">
-                                (+{it.waste_percent}% susut)
-                              </span>
-                            )}
-                          </span>
-                          <span className="text-slate-500 font-medium shrink-0">
-                            {formatRp(it.cost_per_portion)}
+                            {r.is_active ? 'Aktif' : 'Nonaktif'}
                           </span>
                         </div>
-                      ))}
+                      </div>
+
+                      {/* Info Bahan Penahan (Bottleneck) */}
+                      {bottleneck && (
+                        <div
+                          className={`px-3 py-2 rounded-xl text-[11px] flex items-center justify-between gap-2 ${
+                            isEmpty
+                              ? 'bg-rose-50 text-rose-700'
+                              : isLow
+                              ? 'bg-amber-50 text-amber-800'
+                              : 'bg-white text-slate-600'
+                          }`}
+                        >
+                          <span className="truncate">
+                            {isEmpty ? 'Habis pada: ' : 'Penentu porsi: '}
+                            <b className="text-current">{bottleneck.name}</b>
+                          </span>
+                          <span className="font-semibold shrink-0">
+                            Sisa {formatQty(bottleneck.stock_qty)} {bottleneck.unit_code}
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-3 gap-2 text-xs">
+                        <div className="p-2.5 rounded-xl bg-white">
+                          <div className="text-[10px] text-slate-400">Harga Jual</div>
+                          <div className="font-bold text-[#1c1c1e]">{formatRp(r.sell_price)}</div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white">
+                          <div className="text-[10px] text-slate-400">HPP Resep</div>
+                          <div className="font-bold text-[#7c6fd6]">{formatRp(r.calculated_cost)}</div>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white">
+                          <div className="text-[10px] text-slate-400">Margin</div>
+                          <div className="font-bold text-emerald-700">{r.margin_pct}%</div>
+                        </div>
+                      </div>
+
+                      {costDiff && (
+                        <div className="text-[10px] text-amber-700 bg-amber-50 px-3 py-1.5 rounded-lg">
+                          HPP master ({formatRp(r.current_cost_price)}) berbeda dari HPP resep terbaru ({formatRp(r.calculated_cost)}).
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5 pt-2 border-t border-slate-200/60">
+                        {r.items.map((it) => {
+                          const isBottleneckRow = bottleneck?.variant_id === it.ingredient_variant_id;
+                          const rowLow =
+                            it.max_portions !== null &&
+                            it.max_portions !== undefined &&
+                            it.max_portions <= LOW_PORTION_THRESHOLD;
+
+                          return (
+                            <div key={it.id} className="flex items-start justify-between gap-2 text-xs">
+                              <div className="min-w-0">
+                                <div className="text-slate-700">
+                                  <span className="font-medium">{it.name}</span> ·{' '}
+                                  <b>{formatQty(it.qty)} {it.unit_code}</b>
+                                  {it.waste_percent > 0 && (
+                                    <span className="text-[10px] text-amber-700 ml-1">
+                                      (+{it.waste_percent}% susut)
+                                    </span>
+                                  )}
+                                </div>
+                                {it.current_stock !== null && it.current_stock !== undefined && (
+                                  <div
+                                    className={`text-[10px] mt-0.5 ${
+                                      it.max_portions !== null && it.max_portions !== undefined && it.max_portions <= 0
+                                        ? 'text-rose-600 font-semibold'
+                                        : rowLow
+                                        ? 'text-amber-700 font-medium'
+                                        : 'text-slate-400'
+                                    }`}
+                                  >
+                                    Sisa stok: {formatQty(it.current_stock)} {it.base_unit_code || it.unit_code}
+                                    {it.max_portions !== null && it.max_portions !== undefined && (
+                                      <span> · cukup {it.max_portions} porsi</span>
+                                    )}
+                                    {isBottleneckRow && (
+                                      <span className="ml-1 px-1.5 py-0.2 rounded bg-slate-200/70 text-slate-700 text-[9px] font-semibold">
+                                        Penahan
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                              <span className="text-slate-500 font-medium shrink-0">
+                                {formatRp(it.cost_per_portion)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-slate-200/60">
+                      <button
+                        type="button"
+                        onClick={() => openEditRecipe(r)}
+                        className="h-8 px-3 rounded-xl bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium flex items-center gap-1 cursor-pointer"
+                      >
+                        <Pencil className="w-3 h-3" /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`Hapus resep "${r.menu_name}"?`)) {
+                            deleteRecipeMutation.mutate(r.id);
+                          }
+                        }}
+                        className="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center cursor-pointer"
+                        title="Hapus Resep"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
-
-                  <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-slate-200/60">
-                    <button
-                      type="button"
-                      onClick={() => openEditRecipe(r)}
-                      className="h-8 px-3 rounded-xl bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium flex items-center gap-1 cursor-pointer"
-                    >
-                      <Pencil className="w-3 h-3" /> Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (window.confirm(`Hapus resep "${r.menu_name}"?`)) {
-                          deleteRecipeMutation.mutate(r.id);
-                        }
-                      }}
-                      className="w-8 h-8 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center cursor-pointer"
-                      title="Hapus Resep"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         )
       ) : (
@@ -539,7 +704,7 @@ export function CafeRecipeTab() {
                               key={mi.id}
                               className="px-2 py-0.5 rounded-lg bg-[#ede9fe] text-[#5b4bc4] text-[11px] font-medium"
                             >
-                              {mi.ingredient_name}: {mi.qty} {mi.unit_code}
+                              {mi.ingredient_name}: {formatQty(mi.qty)} {mi.unit_code}
                             </span>
                           ))}
                         </div>
@@ -605,7 +770,9 @@ export function CafeRecipeTab() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">Hasil (Yield Porsi)</label>
+                  <label className="block text-xs font-medium text-slate-500 mb-1">
+                    Hasil (Yield Porsi) *
+                  </label>
                   <input
                     type="number"
                     required
@@ -620,8 +787,13 @@ export function CafeRecipeTab() {
 
               {/* Daftar Bahan Baku */}
               <div className="space-y-2.5 pt-2 border-t border-slate-100">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#1c1c1e]">Komposisi Bahan Baku *</span>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-semibold text-[#1c1c1e]">Komposisi Bahan Baku *</span>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Isi takaran bahan (<b>Qty</b>) dan perkiraan terbuang (<b>Susut %</b>, isi 0 jika tidak ada).
+                    </p>
+                  </div>
                   <button
                     type="button"
                     onClick={() =>
@@ -630,10 +802,19 @@ export function CafeRecipeTab() {
                         { ingredient_variant_id: '', unit_id: '', qty: '1', waste_percent: '0', note: '' },
                       ])
                     }
-                    className="text-[11px] font-semibold text-[#7c6fd6] hover:underline flex items-center gap-1 cursor-pointer"
+                    className="text-[11px] font-semibold text-[#7c6fd6] hover:underline flex items-center gap-1 shrink-0 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" /> Tambah Bahan
                   </button>
+                </div>
+
+                {/* Header Kolom Desktop */}
+                <div className="hidden sm:grid sm:grid-cols-12 gap-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  <div className="col-span-5">Bahan Baku</div>
+                  <div className="col-span-2 text-right">Takaran (Qty)</div>
+                  <div className="col-span-2">Satuan</div>
+                  <div className="col-span-2 text-right">Susut (%)</div>
+                  <div className="col-span-1" />
                 </div>
 
                 {rows.map((row, idx) => {
@@ -641,71 +822,102 @@ export function CafeRecipeTab() {
                   const allowedUnits = selectedIng?.units ?? [];
 
                   return (
-                    <div key={idx} className="p-3 rounded-xl bg-[#F5F6FA] grid grid-cols-12 gap-2 items-center">
-                      <select
-                        required
-                        value={row.ingredient_variant_id}
-                        onChange={(e) => handleIngredientChange(setRows, idx, e.target.value)}
-                        className="col-span-12 sm:col-span-5 h-9 px-2.5 rounded-lg bg-white text-xs"
-                      >
-                        <option value="">-- Pilih Bahan --</option>
-                        {ingredients
-                          .filter((ing) => String(ing.variant_id) !== variantId)
-                          .map((ing) => (
-                            <option key={ing.variant_id} value={ing.variant_id}>
-                              {ing.name} ({ing.base_unit_code})
+                    <div
+                      key={idx}
+                      className="p-3 rounded-xl bg-[#F5F6FA] grid grid-cols-12 gap-2 items-end sm:items-center"
+                    >
+                      <div className="col-span-12 sm:col-span-5">
+                        <label className="block sm:hidden text-[10px] font-medium text-slate-500 mb-1">
+                          Bahan Baku *
+                        </label>
+                        <select
+                          required
+                          value={row.ingredient_variant_id}
+                          onChange={(e) => handleIngredientChange(setRows, idx, e.target.value)}
+                          className="w-full h-9 px-2.5 rounded-lg bg-white text-xs"
+                        >
+                          <option value="">-- Pilih Bahan --</option>
+                          {ingredients
+                            .filter((ing) => String(ing.variant_id) !== variantId)
+                            .map((ing) => (
+                              <option key={ing.variant_id} value={ing.variant_id}>
+                                {ing.name} ({ing.base_unit_code})
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+
+                      <div className="col-span-4 sm:col-span-2">
+                        <label className="block sm:hidden text-[10px] font-medium text-slate-500 mb-1">
+                          Takaran (Qty) *
+                        </label>
+                        <input
+                          type="number"
+                          required
+                          min={0.001}
+                          step="any"
+                          value={row.qty}
+                          onChange={(e) =>
+                            setRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, qty: e.target.value } : r))
+                            )
+                          }
+                          placeholder="Qty"
+                          aria-label="Takaran (Qty)"
+                          className="w-full h-9 px-2.5 rounded-lg bg-white text-xs text-right font-semibold"
+                        />
+                      </div>
+
+                      <div className="col-span-4 sm:col-span-2">
+                        <label className="block sm:hidden text-[10px] font-medium text-slate-500 mb-1">
+                          Satuan *
+                        </label>
+                        <select
+                          required
+                          value={row.unit_id}
+                          onChange={(e) =>
+                            setRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, unit_id: e.target.value } : r))
+                            )
+                          }
+                          aria-label="Satuan"
+                          className="w-full h-9 px-2 rounded-lg bg-white text-xs"
+                        >
+                          <option value="">Satuan</option>
+                          {allowedUnits.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.code}
                             </option>
                           ))}
-                      </select>
+                        </select>
+                      </div>
 
-                      <input
-                        type="number"
-                        required
-                        min={0.001}
-                        step="any"
-                        value={row.qty}
-                        onChange={(e) =>
-                          setRows((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, qty: e.target.value } : r))
-                          )
-                        }
-                        placeholder="Qty"
-                        className="col-span-4 sm:col-span-2 h-9 px-2.5 rounded-lg bg-white text-xs text-right font-semibold"
-                      />
-
-                      <select
-                        required
-                        value={row.unit_id}
-                        onChange={(e) =>
-                          setRows((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, unit_id: e.target.value } : r))
-                          )
-                        }
-                        className="col-span-4 sm:col-span-2 h-9 px-2 rounded-lg bg-white text-xs"
-                      >
-                        <option value="">Satuan</option>
-                        {allowedUnits.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.code}
-                          </option>
-                        ))}
-                      </select>
-
-                      <input
-                        type="number"
-                        min={0}
-                        max={95}
-                        step="any"
-                        value={row.waste_percent}
-                        onChange={(e) =>
-                          setRows((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, waste_percent: e.target.value } : r))
-                          )
-                        }
-                        placeholder="Susut %"
-                        title="Persentase susut / waste (%)"
-                        className="col-span-3 sm:col-span-2 h-9 px-2 rounded-lg bg-white text-xs text-right"
-                      />
+                      <div className="col-span-3 sm:col-span-2">
+                        <label className="block sm:hidden text-[10px] font-medium text-slate-500 mb-1">
+                          Susut (%)
+                        </label>
+                        <div className="relative">
+                          <input
+                            type="number"
+                            min={0}
+                            max={95}
+                            step="any"
+                            value={row.waste_percent}
+                            onChange={(e) =>
+                              setRows((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, waste_percent: e.target.value } : r))
+                              )
+                            }
+                            placeholder="0"
+                            aria-label="Susut (%)"
+                            title="Persentase bahan susut / terbuang saat produksi (0–95%)"
+                            className="w-full h-9 pl-2 pr-6 rounded-lg bg-white text-xs text-right"
+                          />
+                          <span className="text-[10px] text-slate-400 font-medium absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
+                            %
+                          </span>
+                        </div>
+                      </div>
 
                       <div className="col-span-1 flex justify-end">
                         {rows.length > 1 && (
@@ -713,6 +925,7 @@ export function CafeRecipeTab() {
                             type="button"
                             onClick={() => setRows((prev) => prev.filter((_, i) => i !== idx))}
                             className="w-8 h-8 rounded-lg text-rose-500 hover:bg-white flex items-center justify-center cursor-pointer"
+                            title="Hapus baris bahan"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -792,7 +1005,8 @@ export function CafeRecipeTab() {
             </div>
 
             <div className="p-6 space-y-3 overflow-y-auto flex-1">
-              <div className="flex justify-end">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-[#1c1c1e]">Daftar Bahan Tambahan</span>
                 <button
                   type="button"
                   onClick={() =>
@@ -807,55 +1021,79 @@ export function CafeRecipeTab() {
                 </button>
               </div>
 
+              <div className="hidden sm:grid sm:grid-cols-12 gap-2 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                <div className="col-span-6">Bahan Baku</div>
+                <div className="col-span-2 text-right">Qty</div>
+                <div className="col-span-3">Satuan</div>
+                <div className="col-span-1" />
+              </div>
+
               {modRows.map((row, idx) => {
                 const selectedIng = ingredientMap.get(Number(row.ingredient_variant_id));
                 const allowedUnits = selectedIng?.units ?? [];
                 return (
-                  <div key={idx} className="p-3 rounded-xl bg-[#F5F6FA] grid grid-cols-12 gap-2 items-center">
-                    <select
-                      value={row.ingredient_variant_id}
-                      onChange={(e) => handleIngredientChange(setModRows, idx, e.target.value)}
-                      className="col-span-6 h-9 px-2 rounded-lg bg-white text-xs"
-                    >
-                      <option value="">-- Tidak ada --</option>
-                      {ingredients.map((ing) => (
-                        <option key={ing.variant_id} value={ing.variant_id}>
-                          {ing.name} ({ing.base_unit_code})
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="number"
-                      min={0}
-                      step="any"
-                      value={row.qty}
-                      onChange={(e) =>
-                        setModRows((prev) =>
-                          prev.map((r, i) => (i === idx ? { ...r, qty: e.target.value } : r))
-                        )
-                      }
-                      className="col-span-2 h-9 px-2 rounded-lg bg-white text-xs text-right font-semibold"
-                    />
-                    <select
-                      value={row.unit_id}
-                      onChange={(e) =>
-                        setModRows((prev) =>
-                          prev.map((r, i) => (i === idx ? { ...r, unit_id: e.target.value } : r))
-                        )
-                      }
-                      className="col-span-3 h-9 px-2 rounded-lg bg-white text-xs"
-                    >
-                      <option value="">Unit</option>
-                      {allowedUnits.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.code}
-                        </option>
-                      ))}
-                    </select>
+                  <div key={idx} className="p-3 rounded-xl bg-[#F5F6FA] grid grid-cols-12 gap-2 items-end sm:items-center">
+                    <div className="col-span-12 sm:col-span-6">
+                      <label className="block sm:hidden text-[10px] font-medium text-slate-500 mb-1">
+                        Bahan Baku
+                      </label>
+                      <select
+                        value={row.ingredient_variant_id}
+                        onChange={(e) => handleIngredientChange(setModRows, idx, e.target.value)}
+                        className="w-full h-9 px-2 rounded-lg bg-white text-xs"
+                      >
+                        <option value="">-- Tidak ada --</option>
+                        {ingredients.map((ing) => (
+                          <option key={ing.variant_id} value={ing.variant_id}>
+                            {ing.name} ({ing.base_unit_code})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="col-span-5 sm:col-span-2">
+                      <label className="block sm:hidden text-[10px] font-medium text-slate-500 mb-1">
+                        Qty
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={row.qty}
+                        onChange={(e) =>
+                          setModRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, qty: e.target.value } : r))
+                          )
+                        }
+                        aria-label="Qty bahan tambahan"
+                        className="w-full h-9 px-2 rounded-lg bg-white text-xs text-right font-semibold"
+                      />
+                    </div>
+                    <div className="col-span-5 sm:col-span-3">
+                      <label className="block sm:hidden text-[10px] font-medium text-slate-500 mb-1">
+                        Satuan
+                      </label>
+                      <select
+                        value={row.unit_id}
+                        onChange={(e) =>
+                          setModRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, unit_id: e.target.value } : r))
+                          )
+                        }
+                        aria-label="Satuan bahan tambahan"
+                        className="w-full h-9 px-2 rounded-lg bg-white text-xs"
+                      >
+                        <option value="">Satuan</option>
+                        {allowedUnits.map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.code}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                     <button
                       type="button"
                       onClick={() => setModRows((prev) => prev.filter((_, i) => i !== idx))}
-                      className="col-span-1 text-rose-500 flex justify-center cursor-pointer"
+                      className="col-span-2 sm:col-span-1 h-9 text-rose-500 flex items-center justify-center cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

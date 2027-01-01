@@ -124,6 +124,7 @@ class PosCatalogController extends Controller
                     'has_recipe' => (bool) ($recipeInfo['has_recipe'] ?? false),
                     'recipe_cost' => isset($recipeInfo['recipe_cost']) ? (int) $recipeInfo['recipe_cost'] : null,
                     'available_portions' => $recipeInfo['available_portions'] ?? null,
+                    'bottleneck_ingredient' => $recipeInfo['bottleneck_ingredient'] ?? null,
                 ];
             })
             ->values();

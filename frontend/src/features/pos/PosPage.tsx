@@ -1067,6 +1067,13 @@ export function PosPage() {
                 product.available_portions !== null &&
                 product.available_portions !== undefined &&
                 product.available_portions <= 0;
+              const bottleneck = product.bottleneck_ingredient;
+              const recipeLow =
+                !!product.has_recipe &&
+                product.available_portions !== null &&
+                product.available_portions !== undefined &&
+                product.available_portions > 0 &&
+                product.available_portions <= 5;
               const outOfStock =
                 recipeOutOfStock ||
                 (!product.has_recipe && product.track_stock && product.stock_qty <= 0);
@@ -1092,9 +1099,16 @@ export function PosPage() {
                       product.available_portions !== null &&
                       product.available_portions !== undefined ? (
                         <span
+                          title={
+                            bottleneck
+                              ? `Bahan penahan: ${bottleneck.name} (sisa ${Number(bottleneck.stock_qty).toLocaleString('id-ID', { maximumFractionDigits: 3 })} ${bottleneck.unit_code})`
+                              : undefined
+                          }
                           className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
                             recipeOutOfStock
                               ? 'bg-rose-50 text-rose-600'
+                              : recipeLow
+                              ? 'bg-amber-100 text-amber-800'
                               : 'bg-[#ede9fe] text-[#5b4bc4]'
                           }`}
                         >
@@ -1115,6 +1129,16 @@ export function PosPage() {
                     <h3 className="text-sm font-semibold text-[#1c1c1e] mt-1.5 line-clamp-2">
                       {product.name}
                     </h3>
+                    {bottleneck && (recipeOutOfStock || recipeLow) && (
+                      <div
+                        className={`text-[10px] mt-1 truncate ${
+                          recipeOutOfStock ? 'text-rose-600 font-medium' : 'text-amber-700'
+                        }`}
+                      >
+                        {recipeOutOfStock ? 'Habis: ' : 'Terbatas: '}
+                        {bottleneck.name} ({Number(bottleneck.stock_qty).toLocaleString('id-ID', { maximumFractionDigits: 3 })} {bottleneck.unit_code})
+                      </div>
+                    )}
                   </div>
 
                   <div className="mt-4 flex items-center justify-between">

@@ -39,17 +39,30 @@ class RecipeService
     }
 
     /**
-     * Hitung daftar pemakaian bahan baku (dalam satuan dasar) & HPP per 1 porsi untuk 1 resep.
+     * Hitung daftar pemakaian bahan baku (dalam satuan dasar), HPP per 1 porsi,
+     * serta sisa stok & kapasitas porsi per bahan (jika $stockLevels dikirim).
      *
+     * @param  Collection<int, float|string>|null  $stockLevels
      * @return array{unit_cost: int, ingredients: array<int, array<string, mixed>>}
      */
-    public function calculateRecipeBreakdown(ProductRecipe $recipe): array
+    public function calculateRecipeBreakdown(ProductRecipe $recipe, ?Collection $stockLevels = null): array
     {
         $recipe->loadMissing(['items.ingredientVariant.product', 'items.unit']);
         $yieldQty = max(0.001, (float) $recipe->yield_qty);
 
         $ingVariantIds = $recipe->items->pluck('ingredient_variant_id')->unique()->values()->all();
         $factors = $this->loadUnitFactors($ingVariantIds);
+
+        $baseUnitIds = $recipe->items
+            ->map(fn ($it) => $it->ingredientVariant?->base_unit_id)
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $baseUnitCodes = !empty($baseUnitIds)
+            ? DB::table('units')->whereIn('id', $baseUnitIds)->pluck('code', 'id')
+            : collect();
 
         $totalBatchCost = 0.0;
         $ingredients = [];
@@ -76,6 +89,17 @@ class RecipeService
 
             $totalBatchCost += $lineCostPerPortion;
 
+            $trackStock = (bool) ($ingVariant->product?->track_stock ?? false);
+            $currentStock = null;
+            $maxPortions = null;
+
+            if ($stockLevels !== null && $trackStock) {
+                $currentStock = round(max(0.0, (float) ($stockLevels->get($ingVariant->id) ?? 0)), 3);
+                $maxPortions = $baseQtyPerPortion > 0
+                    ? (int) floor(($currentStock + 1e-9) / $baseQtyPerPortion)
+                    : null;
+            }
+
             $ingredients[] = [
                 'id' => (int) $item->id,
                 'ingredient_variant_id' => (int) $ingVariant->id,
@@ -84,6 +108,10 @@ class RecipeService
                 'unit_id' => (int) $item->unit_id,
                 'unit_code' => $item->unit?->code ?? 'pcs',
                 'base_unit_id' => (int) $ingVariant->base_unit_id,
+                'base_unit_code' => $baseUnitCodes->get($ingVariant->base_unit_id) ?? ($item->unit?->code ?? 'pcs'),
+                'track_stock' => $trackStock,
+                'current_stock' => $currentStock,
+                'max_portions' => $maxPortions,
                 'qty' => $qty,
                 'waste_percent' => $waste,
                 'factor' => $factor,
@@ -256,11 +284,11 @@ class RecipeService
     }
 
     /**
-     * Hitung estimasi porsi tersedia & HPP resep untuk daftar varian menu pada 1 outlet (dipakai /pos/catalog).
+     * Hitung estimasi porsi tersedia, HPP resep, & bahan penahan (bottleneck) untuk daftar varian menu pada 1 outlet.
      *
      * @param  array<int>  $variantIds
      * @param  Collection<int, float|string>  $stockLevels
-     * @return Collection<int, array{has_recipe: bool, recipe_cost: int, available_portions: int|null}>
+     * @return Collection<int, array{has_recipe: bool, recipe_cost: int, available_portions: int|null, bottleneck_ingredient: array<string, mixed>|null}>
      */
     public function getCatalogRecipeAvailability(int $tenantId, array $variantIds, Collection $stockLevels): Collection
     {
@@ -285,6 +313,11 @@ class RecipeService
             ->get()
             ->keyBy('id');
         $factors = $this->loadUnitFactors($ingIds);
+
+        $baseUnitIds = $ingVariants->pluck('base_unit_id')->filter()->unique()->values()->all();
+        $baseUnitCodes = !empty($baseUnitIds)
+            ? DB::table('units')->whereIn('id', $baseUnitIds)->pluck('code', 'id')
+            : collect();
 
         $result = [];
         foreach ($recipes as $variantId => $recipe) {
@@ -316,16 +349,32 @@ class RecipeService
             }
 
             $minPortions = null;
+            $bottleneck = null;
+
             foreach ($requiredByIng as $ingId => $reqQty) {
                 $availableStock = max(0.0, (float) ($stockLevels->get($ingId) ?? 0));
                 $portions = (int) floor(($availableStock + 1e-9) / $reqQty);
-                $minPortions = $minPortions === null ? $portions : min($minPortions, $portions);
+
+                if ($minPortions === null || $portions < $minPortions) {
+                    $minPortions = $portions;
+                    $ing = $ingVariants->get($ingId);
+                    $bottleneck = [
+                        'variant_id' => (int) $ingId,
+                        'sku' => $ing?->sku ?? '-',
+                        'name' => $ing ? $this->formatVariantName($ing) : "Bahan #{$ingId}",
+                        'stock_qty' => round($availableStock, 3),
+                        'unit_code' => $baseUnitCodes->get($ing?->base_unit_id) ?? 'pcs',
+                        'required_per_portion' => round($reqQty, 4),
+                        'max_portions' => $portions,
+                    ];
+                }
             }
 
             $result[(int) $variantId] = [
                 'has_recipe' => true,
                 'recipe_cost' => (int) round($costSum),
                 'available_portions' => $minPortions,
+                'bottleneck_ingredient' => $bottleneck,
             ];
         }
 

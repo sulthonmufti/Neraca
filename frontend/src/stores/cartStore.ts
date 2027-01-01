@@ -26,6 +26,16 @@ export interface SelectedModifier {
   price_delta: number;
 }
 
+export interface BottleneckIngredient {
+  variant_id: number;
+  sku: string;
+  name: string;
+  stock_qty: number;
+  unit_code: string;
+  required_per_portion: number;
+  max_portions: number;
+}
+
 export interface CatalogItem {
   variant_id: number;
   product_id: number;
@@ -46,6 +56,7 @@ export interface CatalogItem {
   has_recipe?: boolean;
   recipe_cost?: number | null;
   available_portions?: number | null;
+  bottleneck_ingredient?: BottleneckIngredient | null;
 }
 
 export interface CartItem {
