@@ -43,8 +43,11 @@ class RecipeController extends Controller
             )
             : collect();
 
-        $data = $recipes->map(function (ProductRecipe $recipe) use ($availability) {
-            $breakdown = $this->recipeService->calculateRecipeBreakdown($recipe);
+        $data = $recipes->map(function (ProductRecipe $recipe) use ($availability, $outletId, $stockLevels) {
+            $breakdown = $this->recipeService->calculateRecipeBreakdown(
+                $recipe,
+                $outletId ? $stockLevels : null
+            );
             $variant = $recipe->variant;
             $prodName = $variant?->product?->name ?? 'Menu';
             $displayName = ($variant?->name && strtolower($variant->name) !== 'default')
@@ -69,6 +72,7 @@ class RecipeController extends Controller
                 'note' => $recipe->note,
                 'is_active' => (bool) $recipe->is_active,
                 'available_portions' => $avail['available_portions'] ?? null,
+                'bottleneck_ingredient' => $avail['bottleneck_ingredient'] ?? null,
                 'items' => $breakdown['ingredients'],
             ];
         })->values();
