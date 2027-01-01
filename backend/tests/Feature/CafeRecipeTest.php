@@ -195,6 +195,17 @@ class CafeRecipeTest extends TestCase
         $this->assertTrue($latteCatalog['has_recipe']);
         $this->assertEquals(3, $latteCatalog['available_portions']);
 
+        $this->assertEquals($this->milkVariant->id, $latteCatalog['bottleneck_ingredient']['variant_id']);
+        $this->assertEquals('ml', $latteCatalog['bottleneck_ingredient']['unit_code']);
+        $this->assertEquals(500.0, (float) $latteCatalog['bottleneck_ingredient']['stock_qty']);
+
+        $recipeList = $this->getJson("/api/v1/cafe/recipes?outlet_id={$this->outlet->id}")
+            ->assertOk()
+            ->json('data');
+        $this->assertEquals($this->milkVariant->id, $recipeList[0]['bottleneck_ingredient']['variant_id']);
+        $this->assertEquals(500.0, (float) $recipeList[0]['items'][1]['current_stock']);
+        $this->assertEquals(3, (int) $recipeList[0]['items'][1]['max_portions']);
+
         // Jual 2 gelas Latte + Extra Shot:
         // Harga = 2 x (28.000 + 5.000) = 66.000; HPP per gelas = 7.400 + 2.000 = 9.400
         // Kopi terpotong = 2 x (0.022 + 0.010) = 0.064 kg -> sisa 0.936 kg
