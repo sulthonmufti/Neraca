@@ -206,6 +206,15 @@ class CafeRecipeTest extends TestCase
         $this->assertEquals(500.0, (float) $recipeList[0]['items'][1]['current_stock']);
         $this->assertEquals(3, (int) $recipeList[0]['items'][1]['max_portions']);
 
+        // Daftar stok: bahan baku (track_stock = true) tampil, menu kafe (MENU-LATTE) tidak
+        $stockList = collect(
+            $this->getJson("/api/v1/inventory/stocks?outlet_id={$this->outlet->id}")
+                ->assertOk()
+                ->json('data')
+        );
+        $this->assertFalse($stockList->contains('variant_id', $this->menuVariant->id));
+        $this->assertTrue($stockList->contains('variant_id', $this->milkVariant->id));
+
         // Jual 2 gelas Latte + Extra Shot:
         // Harga = 2 x (28.000 + 5.000) = 66.000; HPP per gelas = 7.400 + 2.000 = 9.400
         // Kopi terpotong = 2 x (0.022 + 0.010) = 0.064 kg -> sisa 0.936 kg
