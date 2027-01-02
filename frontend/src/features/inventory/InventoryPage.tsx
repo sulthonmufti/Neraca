@@ -35,9 +35,11 @@ interface StockLevel {
     name: string;
     base_unit_id: number;
     cost_price: number;
+    base_unit?: { id: number; code: string; name: string };
     product?: {
       id: number;
       name: string;
+      kind?: string;
       track_stock: boolean;
     };
   };
@@ -94,6 +96,7 @@ interface StockOpname {
 interface CatalogProduct {
   id: number;
   name: string;
+  kind?: string;
   track_stock: boolean;
   variants: {
     id: number;
@@ -121,6 +124,7 @@ export function InventoryPage() {
   );
   const [search, setSearch] = useState('');
   const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'empty'>('all');
+  const [kindFilter, setKindFilter] = useState<'all' | 'goods' | 'ingredient'>('all');
 
   const [searchParams] = useSearchParams();
 
@@ -233,15 +237,17 @@ export function InventoryPage() {
   });
 
   const allVariants = useMemo(() => {
-    return catalogProducts.flatMap((p) =>
-      p.variants.map((v) => ({
-        id: v.id,
-        label: `${p.name} — ${v.name} (${v.sku})`,
-        base_unit_id: v.base_unit_id,
-        unit_code: v.base_unit?.code ?? 'pcs',
-        cost_price: v.cost_price,
-      }))
-    );
+    return catalogProducts
+      .filter((p) => p.track_stock)
+      .flatMap((p) =>
+        p.variants.map((v) => ({
+          id: v.id,
+          label: `${p.name} — ${v.name} (${v.sku})`,
+          base_unit_id: v.base_unit_id,
+          unit_code: v.base_unit?.code ?? 'pcs',
+          cost_price: v.cost_price,
+        }))
+      );
   }, [catalogProducts]);
 
   // Hitung KPI Stok
@@ -260,6 +266,7 @@ export function InventoryPage() {
 
       if (stockFilter === 'low' && qty > reorder) return false;
       if (stockFilter === 'empty' && qty > 0) return false;
+      if (kindFilter !== 'all' && s.variant?.product?.kind !== kindFilter) return false;
 
       if (!q) return true;
       const prodName = s.variant?.product?.name?.toLowerCase() ?? '';
@@ -267,7 +274,7 @@ export function InventoryPage() {
       const sku = s.variant?.sku?.toLowerCase() ?? '';
       return prodName.includes(q) || varName.includes(q) || sku.includes(q);
     });
-  }, [stocks, search, stockFilter]);
+  }, [stocks, search, stockFilter, kindFilter]);
 
   // 2. Mutations
   const updateReorderMutation = useMutation({
@@ -395,6 +402,7 @@ export function InventoryPage() {
       queryClient.invalidateQueries({ queryKey: ['inventory-stocks'] });
       queryClient.invalidateQueries({ queryKey: ['pos-catalog'] });
       queryClient.invalidateQueries({ queryKey: ['core-notifications'] });
+      queryClient.invalidateQueries({ queryKey: ['cafe-recipes'] });
       queryClient.invalidateQueries({ queryKey: ['purchase-orders'] });
       queryClient.invalidateQueries({ queryKey: ['catalog-products-for-inventory'] });
     },
@@ -423,6 +431,7 @@ export function InventoryPage() {
       queryClient.invalidateQueries({ queryKey: ['inventory-stocks'] });
       queryClient.invalidateQueries({ queryKey: ['pos-catalog'] });
       queryClient.invalidateQueries({ queryKey: ['core-notifications'] });
+      queryClient.invalidateQueries({ queryKey: ['cafe-recipes'] });
     },
     onError: (err: any) => {
       const firstErr = Object.values(err.response?.data?.errors ?? {})[0] as string[] | undefined;
@@ -683,6 +692,16 @@ export function InventoryPage() {
             </div>
 
             <div className="flex items-center gap-2 w-full sm:w-auto">
+              <select
+                value={kindFilter}
+                onChange={(e) => setKindFilter(e.target.value as 'all' | 'goods' | 'ingredient')}
+                className="h-11 px-4 rounded-xl bg-[#F5F6FA] text-xs font-medium text-[#1c1c1e] focus:outline-none focus:ring-2 focus:ring-[#8b7fd0]"
+              >
+                <option value="all">Semua Jenis</option>
+                <option value="goods">Barang Dagangan</option>
+                <option value="ingredient">Bahan Baku</option>
+              </select>
+
               <select
                 value={stockFilter}
                 onChange={(e) => setStockFilter(e.target.value as 'all' | 'low' | 'empty')}
